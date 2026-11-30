@@ -69,6 +69,7 @@ export const storedSettingsSchema = z
     hotkeyWinCtrl: z.boolean(),
     hotkeyWinShift: z.boolean(),
     hotkeyWinMeta: z.boolean(),
+    sendOnEnterDuringTranscription: z.boolean(),
     autoSend: z.boolean(),
     silenceStopSeconds: z.number().min(0).max(10),
   })
@@ -121,6 +122,7 @@ export const DEFAULT_SETTINGS: StoredSettings = {
     hotkeyWinCtrl: false,
     hotkeyWinShift: false,
     hotkeyWinMeta: false,
+    sendOnEnterDuringTranscription: false,
     autoSend: false,
     silenceStopSeconds: 0,
   };

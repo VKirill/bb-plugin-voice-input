@@ -533,6 +533,13 @@ function VoiceInputSettings() {
     try {
       await saving;
       if (
+        "autoSend" in patch ||
+        "silenceStopSeconds" in patch ||
+        "sendOnEnterDuringTranscription" in patch
+      ) {
+        publishDictationBehavior(dictationBehaviorFromSettings({ ...(state?.settings ?? {}), ...patch }));
+      }
+      if (
         "hotkeyEnabled" in patch ||
         "hotkeyCode" in patch ||
         "hotkeyAlt" in patch ||
@@ -766,6 +773,12 @@ function VoiceInputSettings() {
             platform="windows"
             title={t.dictation.hotkeyWindows}
             hint={t.dictation.hotkeyWindowsHint}
+          />
+          <Toggle
+            label={t.dictation.enterDuringTranscription}
+            hint={t.dictation.enterDuringTranscriptionHint}
+            checked={values.sendOnEnterDuringTranscription === true}
+            onChange={(next) => void save({ sendOnEnterDuringTranscription: next })}
           />
           <Toggle
             label={t.dictation.autoSend}

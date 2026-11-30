@@ -11,7 +11,7 @@ Requires **BB 0.48.1+ / Plugin SDK 0.6.104+**, including when the new options ar
 
 ## Defaults and privacy
 
-Existing engines, endpoints, keys, vocabulary, retention and hotkeys are preserved. AI editing keeps its existing enablement and defaults to automatic, vocabulary-only processing. Stop-on-silence and auto-send default to off.
+Existing engines, endpoints, keys, vocabulary, retention and hotkeys are preserved. AI editing keeps its existing enablement and defaults to automatic, vocabulary-only processing. Stop-on-silence, Enter-during-transcription send, and auto-send default to off.
 
 The text model receives only the dictated fragment and vocabulary. The complete composer draft and chat history are not sent. No native transcript digest is broadcast. The editor uses the configured OpenAI-compatible endpoint and can incur provider charges.
 
