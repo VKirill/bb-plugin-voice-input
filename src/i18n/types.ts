@@ -58,6 +58,13 @@ export type Dictionary = {
     hotkeyPresetWinCapsLock: string;
     holdSpace: string;
     holdSpaceHint: string;
+    holdSpaceAnywhere: string;
+    holdSpaceAnywhereHint: string;
+    spaceHoldDelay: string;
+    spaceHoldDelayHint: string;
+    spaceHoldDelayMs: (ms: number) => string;
+    spaceEnterSend: string;
+    spaceEnterSendHint: string;
     enterDuringTranscription: string;
     enterDuringTranscriptionHint: string;
     autoSend: string;
@@ -89,6 +96,12 @@ export type Dictionary = {
     aiModeIntent: string;
     aiThreadContext: string;
     aiThreadContextHint: string;
+    aiContextMessages: string;
+    aiContextMessagesHint: string;
+    aiContextMessagesOff: string;
+    aiContextMessagesCount: (count: number) => string;
+    aiContextDraft: string;
+    aiContextDraftHint: string;
     aiPrompt: string;
     aiPromptHint: string;
     aiPromptReset: string;

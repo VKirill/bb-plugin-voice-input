@@ -271,6 +271,8 @@ export default async function plugin(bb: BbPluginApi) {
         trigger: values.aiPassTrigger,
         mode: values.aiPassMode,
         threadContext: values.aiPassThreadContext,
+        contextMessages: values.aiPassContextMessages,
+        contextDraft: values.aiPassContextDraft,
         prompt: values.aiPassPrompt,
         baseUrl: values.aiPassBaseUrl,
         model: values.aiPassModel,
@@ -600,6 +602,8 @@ export default async function plugin(bb: BbPluginApi) {
                 projectId: input.projectId,
                 threadTitle: input.threadTitle,
                 draftBefore: input.draftBefore,
+                maxMessages: config.aiPass.contextMessages,
+                includeDraft: config.aiPass.contextDraft,
               })))
             : undefined;
         if (resolveAiPassKey(config).key) {
@@ -647,6 +651,8 @@ export default async function plugin(bb: BbPluginApi) {
             projectId: input.projectId,
             threadTitle: input.threadTitle,
             draftBefore: input.prompt,
+            maxMessages: config.aiPass.contextMessages,
+            includeDraft: config.aiPass.contextDraft,
           })
         : undefined;
     if (isCloudEngine(config.engine) && !cloudKeyEnv(config, config.engine)) {

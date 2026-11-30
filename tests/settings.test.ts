@@ -72,7 +72,15 @@ test("old host AI configuration gains defaults without resetting its endpoint or
     enabled: true, baseUrl: "https://example.test/v1", model: "existing-model", apiKey: "", keyEnv: "",
   };
   const parsed = voiceConfigSchema.shape.aiPass.parse(legacy);
-  assert.deepEqual(parsed, { ...legacy, trigger: "automatic", mode: "terms", threadContext: false, prompt: "" });
+  assert.deepEqual(parsed, {
+    ...legacy,
+    trigger: "automatic",
+    mode: "terms",
+    threadContext: false,
+    contextMessages: 6,
+    contextDraft: true,
+    prompt: "",
+  });
 });
 
 test("automatic post-processing remains the default for fresh and legacy settings", () => {

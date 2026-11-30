@@ -26,7 +26,7 @@ export const aiPassContextSchema = z
           })
           .strict(),
       )
-      .max(8)
+      .max(20)
       .optional(),
   })
   .strict();
@@ -75,6 +75,8 @@ export const voiceConfigSchema = z
         trigger: z.enum(["manual", "automatic"]).default("automatic"),
         mode: z.enum(AI_PASS_MODES).default("terms"),
         threadContext: z.boolean().default(false),
+        contextMessages: z.number().int().min(0).max(20).default(6),
+        contextDraft: z.boolean().default(true),
         prompt: z.string().max(AI_PASS_PROMPT_LIMIT).default(""),
         baseUrl: z.string(),
         model: z.string(),

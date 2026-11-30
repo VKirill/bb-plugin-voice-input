@@ -6,6 +6,8 @@ export type ThreadContextMeta = {
   projectId?: string | null;
   threadTitle?: string | null;
   draftBefore?: string | null;
+  maxMessages?: number;
+  includeDraft?: boolean;
 };
 
 export type ThreadContextSdk = {
@@ -25,8 +27,8 @@ const MAX_PROJECT_CHARS = 240;
 const MAX_TITLE_CHARS = 400;
 const MAX_DRAFT_CHARS = 800;
 const MAX_MESSAGE_CHARS = 400;
-const MAX_MESSAGES = 6;
-const MAX_TOTAL_MESSAGE_CHARS = 1800;
+const DEFAULT_MAX_MESSAGES = 6;
+const MAX_TOTAL_MESSAGE_CHARS = 2400;
 const CONTEXT_TIMEOUT_MS = 1500;
 
 function clipEnd(value: string | null | undefined, limit: number): string | undefined {
@@ -62,6 +64,12 @@ export async function resolveThreadContext(
   meta: ThreadContextMeta,
   timeoutMs = CONTEXT_TIMEOUT_MS,
 ): Promise<AiPassContext | undefined> {
+  const maxMessages = meta.maxMessages === undefined
+    ? DEFAULT_MAX_MESSAGES
+    : Math.max(0, Math.min(20, Math.trunc(meta.maxMessages)));
+  const includeDraft = meta.includeDraft !== false;
+  const draftBefore = includeDraft ? clipEnd(meta.draftBefore, MAX_DRAFT_CHARS) : undefined;
+
   return await withSoftTimeout(
     timeoutMs,
     async () => {
@@ -73,7 +81,9 @@ export async function resolveThreadContext(
       if (threadId && sdk?.threads) {
         const [threadInfo, outline] = await Promise.all([
           sdk.threads.get?.({ threadId }).catch(() => null) ?? Promise.resolve(null),
-          sdk.threads.conversationOutline?.({ threadId }).catch(() => null) ?? Promise.resolve(null),
+          maxMessages > 0
+            ? (sdk.threads.conversationOutline?.({ threadId }).catch(() => null) ?? Promise.resolve(null))
+            : Promise.resolve(null),
         ]);
         if (threadInfo) {
           if (threadInfo.title?.trim()) {
@@ -83,10 +93,10 @@ export async function resolveThreadContext(
             projectId = threadInfo.projectId.trim();
           }
         }
-        if (outline?.items && Array.isArray(outline.items)) {
+        if (maxMessages > 0 && outline?.items && Array.isArray(outline.items)) {
           const picked: { role: "user" | "assistant"; text: string }[] = [];
           let usedChars = 0;
-          for (let index = outline.items.length - 1; index >= 0 && picked.length < MAX_MESSAGES; index -= 1) {
+          for (let index = outline.items.length - 1; index >= 0 && picked.length < maxMessages; index -= 1) {
             const item = outline.items[index];
             if (!item || (item.role !== "user" && item.role !== "assistant")) continue;
             const clipped = clipStart(item.preview, MAX_MESSAGE_CHARS);
@@ -114,13 +124,13 @@ export async function resolveThreadContext(
       return normalizeAiPassContext({
         project,
         threadTitle,
-        draftBefore: clipEnd(meta.draftBefore, MAX_DRAFT_CHARS),
+        draftBefore,
         recentMessages,
       });
     },
     normalizeAiPassContext({
       threadTitle: clipStart(meta.threadTitle, MAX_TITLE_CHARS),
-      draftBefore: clipEnd(meta.draftBefore, MAX_DRAFT_CHARS),
+      draftBefore,
     }),
   );
 }

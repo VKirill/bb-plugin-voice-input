@@ -309,6 +309,9 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     doc: document,
     win: window,
     holdSpaceEnabled: () => currentBehavior.holdSpace,
+    holdSpaceAnywhere: () => currentBehavior.holdSpaceAnywhere,
+    holdDelayMs: () => currentBehavior.spaceHoldDelayMs,
+    spaceEnterSend: () => currentBehavior.spaceEnterSend,
     sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
     getSessionState: () => globalVoiceSession.getSnapshot().state,
     startRecording: async (root) => {

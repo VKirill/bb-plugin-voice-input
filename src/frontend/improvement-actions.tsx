@@ -5,7 +5,7 @@ import { useComposer, useRealtime, type PluginComposerApi } from "@get-bb/plugin
 import { Button } from "../../components/ui/button";
 import { manualImprovement } from "./manual-improvement.ts";
 import { frontendLanguage, subscribeFrontendLanguage, words } from "./words.ts";
-import { getDictationSettings, isAiPassThreadContextEnabled, loadDictationSettings, manualEditingEnabled, subscribeDictationSettings } from "./dictation-settings.ts";
+import { getDictationSettings, isAiPassContextDraftEnabled, isAiPassThreadContextEnabled, loadDictationSettings, manualEditingEnabled, subscribeDictationSettings } from "./dictation-settings.ts";
 
 export async function improveDictation(composer: PluginComposerApi) {
   if (!manualEditingEnabled() || composer.isSubmitting || composer.isSubmittingBlocked) return;
@@ -14,8 +14,9 @@ export async function improveDictation(composer: PluginComposerApi) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 40_000);
     const includeContext = isAiPassThreadContextEnabled();
+    const includeDraft = isAiPassContextDraftEnabled();
     const draftBefore =
-      includeContext && entrySnapshot && entrySnapshot.from > 0
+      includeDraft && entrySnapshot && entrySnapshot.from > 0
         ? composer.draft.text.slice(0, entrySnapshot.from).slice(-800)
         : undefined;
     const contextFields = includeContext

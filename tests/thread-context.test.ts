@@ -73,6 +73,36 @@ test("resolveThreadContext falls back gracefully on timeout or SDK errors", asyn
   });
 });
 
+test("resolveThreadContext respects maxMessages=0 and includeDraft=false", async () => {
+  let outlineCalled = false;
+  const ctx = await resolveThreadContext(
+    {
+      threads: {
+        get: async () => ({ title: "Title Only", projectId: "proj_1" }),
+        conversationOutline: async () => {
+          outlineCalled = true;
+          return { items: [{ role: "user", preview: "Should not be fetched" }] };
+        },
+      },
+      projects: {
+        get: async () => ({ name: "RentSignal" }),
+      },
+    },
+    {
+      threadId: "thr_opts",
+      draftBefore: "Draft that is disabled",
+      maxMessages: 0,
+      includeDraft: false,
+    },
+  );
+
+  assert.equal(outlineCalled, false);
+  assert.deepEqual(ctx, {
+    project: "RentSignal",
+    threadTitle: "Title Only",
+  });
+});
+
 test("runAiPass includes normalized context in user JSON and keeps system rules ASCII", async () => {
   await runAiPass(
     "поправь колбэк в калио аи",

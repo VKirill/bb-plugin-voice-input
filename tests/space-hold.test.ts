@@ -3,9 +3,20 @@ import { test, type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import { mountSpaceAndEnterDictation } from "../src/frontend/space-hold.ts";
 
-function setupDom(t: TestContext, options: { holdSpace?: boolean; enterDuringTranscription?: boolean; holdDelayMs?: number } = {}) {
+function setupDom(
+  t: TestContext,
+  options: {
+    holdSpace?: boolean;
+    holdSpaceAnywhere?: boolean;
+    spaceEnterSend?: boolean;
+    enterDuringTranscription?: boolean;
+    holdDelayMs?: number;
+  } = {},
+) {
   const dom = new JSDOM(
     `<!doctype html><html><body>
+      <input id="search" type="text" />
+      <button id="sidebar-btn" type="button">Thread Row</button>
       <div data-app-composer>
         <div data-promptbox>
           <textarea id="editor"></textarea>
@@ -18,23 +29,33 @@ function setupDom(t: TestContext, options: { holdSpace?: boolean; enterDuringTra
   const { document } = window;
   const composerRoot = document.querySelector<HTMLElement>("[data-app-composer]")!;
   const editor = document.getElementById("editor") as HTMLTextAreaElement;
+  const searchInput = document.getElementById("search") as HTMLInputElement;
+  const sidebarBtn = document.getElementById("sidebar-btn") as HTMLButtonElement;
 
-  for (const el of [composerRoot, editor]) {
+  for (const el of [composerRoot, editor, searchInput, sidebarBtn]) {
     el.getClientRects = () => [{ width: 100, height: 30 } as DOMRect] as unknown as DOMRectList;
   }
 
   let state: "idle" | "recording" | "transcribing" | "error" = "idle";
   let holdSpace = options.holdSpace ?? true;
+  let holdAnywhere = options.holdSpaceAnywhere ?? true;
+  let spaceEnterSend = options.spaceEnterSend ?? true;
   let enterSends = options.sendOnEnterDuringTranscription ?? true;
   const events: string[] = [];
   let pendingStartResolve: ((ok: boolean) => void) | null = null;
   let asyncStart = false;
+
+  sidebarBtn.addEventListener("click", () => {
+    events.push("sidebar-click");
+  });
 
   const controller = mountSpaceAndEnterDictation({
     doc: document,
     win: window as unknown as Window,
     holdDelayMs: options.holdDelayMs ?? 35,
     holdSpaceEnabled: () => holdSpace,
+    holdSpaceAnywhere: () => holdAnywhere,
+    spaceEnterSend: () => spaceEnterSend,
     sendOnEnterDuringTranscription: () => enterSends,
     getSessionState: () => state,
     startRecording: async () => {
@@ -93,6 +114,8 @@ function setupDom(t: TestContext, options: { holdSpace?: boolean; enterDuringTra
     window,
     document,
     editor,
+    searchInput,
+    sidebarBtn,
     composerRoot,
     events,
     controller,
@@ -108,8 +131,10 @@ function setupDom(t: TestContext, options: { holdSpace?: boolean; enterDuringTra
       pendingStartResolve?.(ok);
       pendingStartResolve = null;
     },
-    setFlags: (next: { holdSpace?: boolean; enterSends?: boolean }) => {
+    setFlags: (next: { holdSpace?: boolean; holdAnywhere?: boolean; spaceEnterSend?: boolean; enterSends?: boolean }) => {
       if (next.holdSpace !== undefined) holdSpace = next.holdSpace;
+      if (next.holdAnywhere !== undefined) holdAnywhere = next.holdAnywhere;
+      if (next.spaceEnterSend !== undefined) spaceEnterSend = next.spaceEnterSend;
       if (next.enterSends !== undefined) enterSends = next.enterSends;
     },
   };
@@ -190,4 +215,51 @@ test("Escape cancels recording or transcription", async (t) => {
   const esc = h.key("keydown", "Escape");
   assert.equal(esc.defaultPrevented, true);
   assert.deepEqual(h.events, ["cancel"]);
+});
+
+test("holding Space when unfocused starts dictation without polluting draft on short tap or hijacking other inputs", async (t) => {
+  const h = setupDom(t, { holdDelayMs: 25, holdSpaceAnywhere: true });
+
+  // 1. Typing Space in another input (#search) is untouched
+  const inSearch = h.key("keydown", " ", h.searchInput);
+  assert.equal(inSearch.defaultPrevented, false);
+
+  // 2. Short tap on document.body does NOT insert space into composer draft
+  const shortDown = h.key("keydown", " ", h.document.body);
+  assert.equal(shortDown.defaultPrevented, true);
+  h.key("keyup", " ", h.document.body);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(h.events, []);
+  assert.equal(h.editor.value, "");
+
+  // 3. Short tap on a focused button triggers click, while holding starts dictation without clicking
+  h.sidebarBtn.focus();
+  h.key("keydown", " ", h.sidebarBtn);
+  h.key("keyup", " ", h.sidebarBtn);
+  assert.deepEqual(h.events, ["sidebar-click"]);
+
+  h.events.length = 0;
+  h.sidebarBtn.focus();
+  h.key("keydown", " ", h.sidebarBtn);
+  await new Promise((r) => setTimeout(r, 45));
+  assert.deepEqual(h.events, ["start"]);
+  h.key("keyup", " ", h.document.body);
+  assert.deepEqual(h.events, ["start", "stop:draft"]);
+
+  // 4. Disabling holdSpaceAnywhere ignores unfocused Space
+  h.events.length = 0;
+  h.setState("idle");
+  h.setFlags({ holdAnywhere: false });
+  const ignored = h.key("keydown", " ", h.document.body);
+  assert.equal(ignored.defaultPrevented, false);
+});
+
+test("spaceEnterSend=false finishes recording into draft instead of forcing send", async (t) => {
+  const h = setupDom(t, { holdDelayMs: 20, spaceEnterSend: false });
+  h.key("keydown", " ");
+  await new Promise((r) => setTimeout(r, 35));
+  h.key("keydown", "Enter");
+  h.key("keyup", " ");
+  h.key("keyup", "Enter");
+  assert.deepEqual(h.events, ["start", "stop:draft"]);
 });

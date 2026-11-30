@@ -59,7 +59,7 @@ const DEFAULT_CONFIG: VoiceConfig = {
     groqApiKey: "",
     groqKeyEnv: "",
   },
-  aiPass: { enabled: false, trigger: "automatic", mode: "terms", threadContext: false, prompt: "", baseUrl: "https://api.openai.com/v1", model: "", apiKey: "", keyEnv: "" },
+  aiPass: { enabled: false, trigger: "automatic", mode: "terms", threadContext: false, contextMessages: 6, contextDraft: true, prompt: "", baseUrl: "https://api.openai.com/v1", model: "", apiKey: "", keyEnv: "" },
   saveRecordings: true,
   keepDays: 14,
 };
