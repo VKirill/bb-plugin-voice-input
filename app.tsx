@@ -858,6 +858,35 @@ function VoiceInputSettings() {
                   onChange={(next) => void save({ aiPassMode: next })}
                 />
               </Row>
+              <Toggle
+                label={t.vocabulary.aiThreadContext}
+                hint={t.vocabulary.aiThreadContextHint}
+                checked={values.aiPassThreadContext === true}
+                onChange={(next) => void save({ aiPassThreadContext: next })}
+              />
+              {values.aiPassThreadContext === true && (
+                <div className="flex flex-col gap-2.5 rounded-md bg-muted/40 p-2.5">
+                  <Row label={t.vocabulary.aiContextMessages} hint={t.vocabulary.aiContextMessagesHint}>
+                    <Select
+                      value={String(values.aiPassContextMessages ?? 6)}
+                      options={[
+                        { value: "0", label: t.vocabulary.aiContextMessagesOff },
+                        ...["3", "6", "10", "15"].map((count) => ({
+                          value: count,
+                          label: t.vocabulary.aiContextMessagesCount(Number(count)),
+                        })),
+                      ]}
+                      onChange={(next) => void save({ aiPassContextMessages: Number(next) })}
+                    />
+                  </Row>
+                  <Toggle
+                    label={t.vocabulary.aiContextDraft}
+                    hint={t.vocabulary.aiContextDraftHint}
+                    checked={values.aiPassContextDraft !== false}
+                    onChange={(next) => void save({ aiPassContextDraft: next })}
+                  />
+                </div>
+              )}
               {values.aiPassMode === "intent" && (
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="voice-input-ai-prompt" className="text-sm">{t.vocabulary.aiPrompt}</label>

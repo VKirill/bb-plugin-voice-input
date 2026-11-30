@@ -3,8 +3,9 @@
 // 2. Отображает аккуратную панель записи с живой анимацией звуковой волны в поле ввода.
 // 3. Следует за пользователем при переходах между чатами без бесконечных циклов DOM и просадок FPS.
 
-import { rememberComposerCaretFromDocument } from "./composer-insert.ts";
+import { getComposerCaretOffset, rememberComposerCaretFromDocument } from "./composer-insert.ts";
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
+import { manualImprovement } from "./manual-improvement.ts";
 import {
   DICTATION_BEHAVIOR_EVENT,
   dictationBehaviorFromSettings,
@@ -103,29 +104,40 @@ export function findVoiceButton(target: EventTarget | null): HTMLElement | null 
   return null;
 }
 
-export function resolveCurrentVoiceTarget(): VoiceTarget {
+export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarget {
+  const composer = manualImprovement.getComposerForElement(
+    root ?? (typeof document !== "undefined" ? (document.activeElement as Element | null) : null),
+  );
   let promptContext: string | undefined;
   try {
-    const editor = document.querySelector(
-      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"]',
+    const scopeRoot = root ?? (typeof document !== "undefined" ? document : null);
+    const editor = scopeRoot?.querySelector<HTMLElement>(
+      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"], [contenteditable="true"], textarea',
     );
-    if (editor?.textContent) {
-      promptContext = editor.textContent.slice(0, 500);
+    if (composer) {
+      const full = composer.draft.text;
+      const caret = editor ? getComposerCaretOffset(editor) : null;
+      const before = caret !== null ? full.slice(0, caret) : full;
+      if (before.trim()) promptContext = before.slice(-800);
+    } else if (editor?.textContent) {
+      promptContext = editor.textContent.slice(-800);
     }
   } catch {}
 
   const originPath = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : "/";
 
-  let projectId: string | undefined;
-  let threadId: string | undefined;
+  let projectId: string | undefined =
+    composer?.scope.kind === "new-thread" && composer.scope.projectId ? composer.scope.projectId : undefined;
+  let threadId: string | undefined =
+    composer?.scope.kind === "thread" ? composer.scope.threadId : undefined;
 
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
     const projectThreadMatch = /\/projects\/([^/]+)\/threads\/([^/]+)/.exec(pathname);
     if (projectThreadMatch) {
-      projectId = projectThreadMatch[1];
-      threadId = projectThreadMatch[2];
-    } else {
+      if (!projectId) projectId = projectThreadMatch[1];
+      if (!threadId) threadId = projectThreadMatch[2];
+    } else if (!threadId) {
       const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
       if (threadMatch) {
         threadId = threadMatch[1];
@@ -152,7 +164,7 @@ export function resolveCurrentVoiceTarget(): VoiceTarget {
 
   return threadId
     ? { kind: "thread", threadId, projectId, originPath, threadTitle, promptContext }
-    : { kind: "new-thread", originPath, threadTitle: "", promptContext };
+    : { kind: "new-thread", projectId, originPath, threadTitle: "", promptContext };
 }
 
 export function toggleVoiceRecording() {

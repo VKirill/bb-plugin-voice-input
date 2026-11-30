@@ -48,7 +48,7 @@ function isTextField(editor: HTMLElement): editor is HTMLTextAreaElement | HTMLI
 }
 
 export function findComposerEditor(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
   return document.querySelector<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
 }
 

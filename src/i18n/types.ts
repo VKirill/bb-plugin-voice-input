@@ -83,6 +83,14 @@ export type Dictionary = {
     aiModeHint: string;
     aiModeTerms: string;
     aiModeIntent: string;
+    aiThreadContext: string;
+    aiThreadContextHint: string;
+    aiContextMessages: string;
+    aiContextMessagesHint: string;
+    aiContextMessagesOff: string;
+    aiContextMessagesCount: (count: number) => string;
+    aiContextDraft: string;
+    aiContextDraftHint: string;
     aiPrompt: string;
     aiPromptHint: string;
     aiPromptReset: string;

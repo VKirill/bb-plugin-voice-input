@@ -11,9 +11,9 @@ Requires **BB 0.48.1+ / Plugin SDK 0.6.104+**, including when the new options ar
 
 ## Defaults and privacy
 
-Existing engines, endpoints, keys, vocabulary, retention and hotkeys are preserved. AI editing keeps its existing enablement and defaults to automatic, vocabulary-only processing. Stop-on-silence and auto-send default to off.
+Existing engines, endpoints, keys, vocabulary, retention and hotkeys are preserved. AI editing keeps its existing enablement and defaults to automatic, vocabulary-only processing. Thread context in AI editing, stop-on-silence, and auto-send default to off.
 
-The text model receives only the dictated fragment and vocabulary. The complete composer draft and chat history are not sent. No native transcript digest is broadcast. The editor uses the configured OpenAI-compatible endpoint and can incur provider charges.
+By default, the text model receives only the dictated fragment and vocabulary. When **Include thread context** (`aiPassThreadContext`) is explicitly enabled, the BB server resolves bounded read-only context (project name, thread title, up to 800 characters of draft before the cursor, and up to 6 recent conversation outline previews) and passes it as data for disambiguating domain names and topic references. No native transcript digest is broadcast. The editor uses the configured OpenAI-compatible endpoint and can incur provider charges.
 
 > [!IMPORTANT]
 > Intent preservation is a model instruction, not a semantic guarantee. Review important text. Automatic sending is skipped whenever enabled AI editing uses on-demand or intent mode.
