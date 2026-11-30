@@ -533,6 +533,16 @@ function VoiceInputSettings() {
     try {
       await saving;
       if (
+        "autoSend" in patch ||
+        "silenceStopSeconds" in patch ||
+        "holdSpace" in patch ||
+        "holdSpaceAnywhere" in patch ||
+        "spaceHoldDelayMs" in patch ||
+        "spaceEnterSend" in patch
+      ) {
+        publishDictationBehavior(dictationBehaviorFromSettings({ ...(state?.settings ?? {}), ...patch }));
+      }
+      if (
         "hotkeyEnabled" in patch ||
         "hotkeyCode" in patch ||
         "hotkeyAlt" in patch ||
@@ -767,6 +777,38 @@ function VoiceInputSettings() {
             title={t.dictation.hotkeyWindows}
             hint={t.dictation.hotkeyWindowsHint}
           />
+          <Toggle
+            label={t.dictation.holdSpace}
+            hint={t.dictation.holdSpaceHint}
+            checked={values.holdSpace === true}
+            onChange={(next) => void save({ holdSpace: next })}
+          />
+          {values.holdSpace === true && (
+            <div className="flex flex-col gap-2.5 rounded-lg border p-3">
+              <Toggle
+                label={t.dictation.holdSpaceAnywhere}
+                hint={t.dictation.holdSpaceAnywhereHint}
+                checked={values.holdSpaceAnywhere !== false}
+                onChange={(next) => void save({ holdSpaceAnywhere: next })}
+              />
+              <Row label={t.dictation.spaceHoldDelay} hint={t.dictation.spaceHoldDelayHint}>
+                <Select
+                  value={String(values.spaceHoldDelayMs ?? 300)}
+                  options={["200", "250", "300", "400", "500"].map((ms) => ({
+                    value: ms,
+                    label: t.dictation.spaceHoldDelayMs(Number(ms)),
+                  }))}
+                  onChange={(next) => void save({ spaceHoldDelayMs: Number(next) })}
+                />
+              </Row>
+              <Toggle
+                label={t.dictation.spaceEnterSend}
+                hint={t.dictation.spaceEnterSendHint}
+                checked={values.spaceEnterSend !== false}
+                onChange={(next) => void save({ spaceEnterSend: next })}
+              />
+            </div>
+          )}
           <Toggle
             label={t.dictation.autoSend}
             hint={t.dictation.autoSendHint}

@@ -3,6 +3,7 @@
 // от смены вкладок, роутинга или размонтирования компонентов PromptBox.
 
 import { toast } from "sonner";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import {
   findComposerEditor,
   getComposerPlainText,
@@ -13,7 +14,13 @@ import {
 } from "./composer-insert.ts";
 import { frontendLanguage, words } from "./words.ts";
 import { manualImprovement } from "./manual-improvement.ts";
-import { captureComposerDestination, currentComposerRoute, deliverToComposer, type ComposerDestination } from "./composer-delivery.ts";
+import {
+  captureComposerDestination,
+  captureDestinationFromComposer,
+  currentComposerRoute,
+  deliverToComposer,
+  type ComposerDestination,
+} from "./composer-delivery.ts";
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
 import { getDictationSettings, manualEditingEnabled } from "./dictation-settings.ts";
 
@@ -43,6 +50,13 @@ export type TranscribeFunction = (args: {
   prompt?: string | null;
   uiLanguage?: string;
 }) => Promise<{ ok: boolean; text: string; rawText?: string; error: string | null }>;
+
+export type StopAndTranscribeOptions =
+  | TranscribeFunction
+  | {
+      transcribeFn?: TranscribeFunction;
+      forceSend?: boolean;
+    };
 
 function resolveAudioMimeType(): string {
   if (typeof MediaRecorder === "undefined") {
@@ -247,14 +261,16 @@ export class GlobalVoiceSession {
     }
   }
 
-  public async startRecording(target: VoiceTarget): Promise<boolean> {
+  public async startRecording(target: VoiceTarget, composer?: PluginComposerApi): Promise<boolean> {
     if (this.snapshot.state === "recording" || this.snapshot.state === "transcribing") {
       return false;
     }
 
     const generation = ++this.recordingGeneration;
     this.behavior = readDictationBehavior();
-    this.composerDestination = captureComposerDestination(target);
+    this.composerDestination = composer
+      ? captureDestinationFromComposer(composer)
+      : captureComposerDestination(target);
     if (this.composerDestination) manualImprovement.clear(this.composerDestination.key);
     this.recordedChunks = [];
     this.updateSnapshot({
@@ -392,10 +408,13 @@ export class GlobalVoiceSession {
     }
   }
 
-  public async stopAndTranscribe(customTranscribeFn?: TranscribeFunction): Promise<void> {
+  public async stopAndTranscribe(options?: StopAndTranscribeOptions): Promise<void> {
     if (this.snapshot.state !== "recording") {
       return;
     }
+
+    const customTranscribeFn = typeof options === "function" ? options : options?.transcribeFn;
+    const forceSend = typeof options === "object" && options !== null && options.forceSend === true;
 
     const currentTarget = this.snapshot.target;
     const recorder = this.mediaRecorder;
@@ -403,7 +422,10 @@ export class GlobalVoiceSession {
     const generation = this.recordingGeneration;
     const destination = this.composerDestination;
     const settings = getDictationSettings();
-    const autoSend = settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled && (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
+    const passiveAutoSend =
+      settings.ready &&
+      this.behavior.autoSend &&
+      !(settings.aiPassEnabled && (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
 
     this.updateSnapshot({ state: "transcribing" });
 
@@ -509,8 +531,15 @@ export class GlobalVoiceSession {
       }
 
       this.finalAbort = null;
-      await this.deliverTranscript(text, currentTarget, typeof payload.rawText === "string" ? payload.rawText : text,
-        destination, autoSend, () => transcriptionGeneration === this.recordingGeneration);
+      await this.deliverTranscript(
+        text,
+        currentTarget,
+        typeof payload.rawText === "string" ? payload.rawText : text,
+        destination,
+        forceSend || passiveAutoSend,
+        () => transcriptionGeneration === this.recordingGeneration,
+        forceSend,
+      );
     } catch (err) {
       if (transcriptionGeneration !== this.recordingGeneration) return;
       this.finalAbort = null;
@@ -581,14 +610,16 @@ export class GlobalVoiceSession {
   }
 
   private async deliverTranscript(text: string, target: VoiceTarget | null, rawText: string = text,
-    destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true) {
+    destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true,
+    forceSend = false) {
     if (!target || !isCurrent()) return;
 
     if (destination) {
       const offset = currentComposerRoute() === destination.route
         ? resolveComposerInsertOffset(destination.composer.draft.text.length) : null;
       const delivered = await deliverToComposer(destination, text, rawText,
-        { offset, autoSend, track: manualEditingEnabled(), isCurrent, canAutoSend: () => {
+        { offset, autoSend, track: !forceSend && manualEditingEnabled(), isCurrent, canAutoSend: () => {
+          if (forceSend) return true;
           const settings = getDictationSettings();
           return settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled &&
             (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));

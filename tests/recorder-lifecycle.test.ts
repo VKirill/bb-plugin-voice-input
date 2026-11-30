@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { GlobalVoiceSession, type TranscribeFunction } from "../src/frontend/global-voice-session.ts";
+import { publishDictationSettings, resetDictationSettings } from "../src/frontend/dictation-settings.ts";
+import { manualImprovement } from "../src/frontend/manual-improvement.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -226,4 +229,35 @@ test("a late wake lock is released instead of replacing the next recording's loc
   assert.equal(newReleases, 0);
   session.cancelRecording();
   assert.equal(newReleases, 1);
+});
+
+test("forceSend submits even in intent AI mode when Space+Enter is used", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  Object.assign(window, { location: { pathname: "/threads/thr_send", search: "", hash: "" } });
+  publishDictationSettings({ aiPassEnabled: true, aiPassTrigger: "automatic", aiPassMode: "intent" });
+  t.after(() => {
+    resetDictationSettings();
+    manualImprovement.dispose();
+  });
+
+  let draft = { text: "Prefix.", mentions: [], attachments: [] as any[] };
+  const sent: string[] = [];
+  const composer = {
+    key: "composer-send",
+    scope: { kind: "thread", threadId: "thr_send" },
+    selection: null,
+    get draft() { return draft; },
+    isSubmitting: false,
+    isSubmittingBlocked: false,
+    replace(next: any) { draft = typeof next === "function" ? next(draft) : next; },
+    async submit() { sent.push(draft.text); draft = { ...draft, text: "" }; },
+  } as unknown as PluginComposerApi;
+  manualImprovement.register(composer);
+
+  session.setTranscribeFn(async () => ({ ok: true, text: "сразу отправь", error: null }));
+  await session.startRecording({ kind: "thread", threadId: "thr_send" }, composer);
+  recorders[0]!.emit("WEBM-1");
+  advance();
+  await session.stopAndTranscribe({ forceSend: true });
+  assert.deepEqual(sent, ["Prefix. сразу отправь"]);
 });

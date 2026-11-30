@@ -5,6 +5,8 @@
 
 import { rememberComposerCaretFromDocument } from "./composer-insert.ts";
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
+import { manualImprovement } from "./manual-improvement.ts";
+import { mountSpaceHoldDictation } from "./space-hold.ts";
 import {
   DICTATION_BEHAVIOR_EVENT,
   dictationBehaviorFromSettings,
@@ -103,11 +105,13 @@ export function findVoiceButton(target: EventTarget | null): HTMLElement | null 
   return null;
 }
 
-export function resolveCurrentVoiceTarget(): VoiceTarget {
+export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarget {
+  const composer = manualImprovement.getComposerForElement(root ?? null);
   let promptContext: string | undefined;
   try {
-    const editor = document.querySelector(
-      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"]',
+    const scopeRoot = root ?? document;
+    const editor = scopeRoot.querySelector(
+      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"], [contenteditable="true"], textarea',
     );
     if (editor?.textContent) {
       promptContext = editor.textContent.slice(0, 500);
@@ -116,16 +120,18 @@ export function resolveCurrentVoiceTarget(): VoiceTarget {
 
   const originPath = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : "/";
 
-  let projectId: string | undefined;
-  let threadId: string | undefined;
+  let projectId: string | undefined =
+    composer?.scope.kind === "new-thread" && composer.scope.projectId ? composer.scope.projectId : undefined;
+  let threadId: string | undefined =
+    composer?.scope.kind === "thread" ? composer.scope.threadId : undefined;
 
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
     const projectThreadMatch = /\/projects\/([^/]+)\/threads\/([^/]+)/.exec(pathname);
     if (projectThreadMatch) {
-      projectId = projectThreadMatch[1];
-      threadId = projectThreadMatch[2];
-    } else {
+      if (!projectId) projectId = projectThreadMatch[1];
+      if (!threadId) threadId = projectThreadMatch[2];
+    } else if (!threadId) {
       const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
       if (threadMatch) {
         threadId = threadMatch[1];
@@ -155,13 +161,14 @@ export function resolveCurrentVoiceTarget(): VoiceTarget {
     : { kind: "new-thread", originPath, threadTitle: "", promptContext };
 }
 
-export function toggleVoiceRecording() {
+export function toggleVoiceRecording(root?: HTMLElement | null) {
   const snapshot = globalVoiceSession.getSnapshot();
   if (snapshot.state === "recording") {
     void globalVoiceSession.stopAndTranscribe();
   } else if (snapshot.state === "idle") {
-    const target = resolveCurrentVoiceTarget();
-    void globalVoiceSession.startRecording(target);
+    const composer = manualImprovement.getComposerForElement(root ?? null);
+    const target = resolveCurrentVoiceTarget(root);
+    void globalVoiceSession.startRecording(target, composer ?? undefined);
   }
 }
 
@@ -286,10 +293,48 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const hotkeyPlatform = detectHotkeyPlatform();
   let hotkeyConfig: VoiceHotkeyConfig = readPublishedHotkeyConfig();
+  let currentBehavior: DictationBehavior = readDictationBehavior();
+  globalVoiceSession.setBehavior(currentBehavior);
   let pttState: PttState = createPttState();
   let pttTimer: number | null = null;
+
+  const spaceDictation = mountSpaceHoldDictation({
+    doc: document,
+    win: window,
+    holdSpaceEnabled: () => currentBehavior.holdSpace,
+    holdSpaceAnywhere: () => currentBehavior.holdSpaceAnywhere,
+    holdDelayMs: () => currentBehavior.spaceHoldDelayMs,
+    spaceEnterSend: () => currentBehavior.spaceEnterSend,
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    startRecording: async (root) => {
+      rememberComposerCaretFromDocument();
+      const composer = manualImprovement.getComposerForElement(root);
+      const target = resolveCurrentVoiceTarget(root);
+      return await globalVoiceSession.startRecording(target, composer ?? undefined);
+    },
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
+    insertSpace: (root) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      if (composer) {
+        composer.insert(" ");
+        return;
+      }
+      try {
+        document.execCommand("insertText", false, " ");
+      } catch {}
+    },
+    focusComposer: (root) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      if (composer && typeof (composer as { focus?: () => void }).focus === "function") {
+        (composer as { focus: () => void }).focus();
+        return;
+      }
+      root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+    },
+  });
   // Пока клавишу держат, человек сам решает, когда закончить: тишина не в счёт.
-  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding");
+  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding" || spaceDictation.isHolding());
 
   const applyPttAction = (action: "start" | "stop" | "cancel" | "none") => {
     if (action === "cancel") {
@@ -405,7 +450,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const onBehaviorConfig = (event: Event) => {
     const detail = (event as CustomEvent<DictationBehavior>).detail;
-    globalVoiceSession.setBehavior(detail && typeof detail === "object" ? detail : readDictationBehavior());
+    currentBehavior = detail && typeof detail === "object" ? detail : readDictationBehavior();
+    globalVoiceSession.setBehavior(currentBehavior);
   };
 
   const onSelectionChange = () => {
@@ -848,6 +894,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         }
       }
       syncBarPosition();
+      spaceDictation.notifySessionStateChanged();
     }
   };
 
@@ -895,6 +942,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     window.removeEventListener(HOTKEY_EVENT, onHotkeyConfig);
     window.removeEventListener(DICTATION_BEHAVIOR_EVENT, onBehaviorConfig);
     window.removeEventListener("blur", onWindowBlur);
+    spaceDictation.dispose();
     clearPttTimer();
 
     document.removeEventListener("pointerdown", handleMicTrigger, { capture: true });

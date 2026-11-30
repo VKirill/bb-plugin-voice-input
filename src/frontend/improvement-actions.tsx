@@ -1,4 +1,4 @@
-import React, { useEffect, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MagicWand01Icon } from "@hugeicons/core-free-icons";
 import { useComposer, useRealtime, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
@@ -46,9 +46,14 @@ function useImprovement() {
 
 export function ImprovementAction() {
   const { composer, entry, t, enabled } = useImprovement();
-  if (!enabled) return null;
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const root = anchorRef.current?.closest<HTMLElement>("[data-app-composer]") ?? null;
+    return manualImprovement.bindRoot(composer.key, root);
+  }, [composer.key, enabled]);
+  if (!enabled) return <span ref={anchorRef} hidden aria-hidden="true" />;
   return (
-    <span title={t.hint}>
+    <span ref={anchorRef} title={t.hint}>
       <Button type="button" variant="ghost" size="sm" aria-label={t.improve}
         disabled={!entry || entry.status === "busy" || composer.isSubmittingBlocked}
         onClick={() => void improveDictation(composer)}>

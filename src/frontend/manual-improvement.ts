@@ -42,6 +42,7 @@ export class ManualImprovement {
   private entries = new Map<string, Improvement>();
   private pending = new Map<string, Improvement>();
   private composers = new Map<string, PluginComposerApi>();
+  private roots = new Map<HTMLElement, string>();
   private mounts = new Map<string, number>();
   private insertions = new Map<string, PendingInsertion>();
   private replacements = new Map<string, PendingReplacement>();
@@ -66,8 +67,34 @@ export class ManualImprovement {
     return () => {
       const count = (this.mounts.get(key) ?? 1) - 1;
       if (count > 0) this.mounts.set(key, count);
-      else { this.composers.delete(key); this.mounts.delete(key); }
+      else {
+        this.composers.delete(key);
+        this.mounts.delete(key);
+        for (const [root, owner] of this.roots) {
+          if (owner === key) this.roots.delete(root);
+        }
+      }
     };
+  }
+
+  bindRoot(composerKey: string, root: HTMLElement | null) {
+    if (!root) return () => {};
+    this.roots.set(root, composerKey);
+    return () => {
+      if (this.roots.get(root) === composerKey) this.roots.delete(root);
+    };
+  }
+
+  getComposerForElement(element: { closest?: (selector: string) => unknown } | null): PluginComposerApi | null {
+    if (element && typeof element.closest === "function") {
+      const root = element.closest("[data-app-composer]") as HTMLElement | null;
+      if (root) {
+        const key = this.roots.get(root);
+        if (key) return this.composers.get(key) ?? null;
+      }
+    }
+    const all = [...this.composers.values()];
+    return all.length === 1 ? all[0]! : null;
   }
 
   insertDictation(scope: string, text: string, rawText: string, offsetHint?: number | null): boolean | "blocked" {
@@ -300,6 +327,7 @@ export class ManualImprovement {
   dispose() {
     this.clearTracking();
     this.composers.clear();
+    this.roots.clear();
     this.mounts.clear();
   }
 

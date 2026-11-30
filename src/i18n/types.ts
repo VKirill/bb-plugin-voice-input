@@ -56,6 +56,15 @@ export type Dictionary = {
     hotkeyPresetWinAltRight: string;
     hotkeyPresetWinAltLeft: string;
     hotkeyPresetWinCapsLock: string;
+    holdSpace: string;
+    holdSpaceHint: string;
+    holdSpaceAnywhere: string;
+    holdSpaceAnywhereHint: string;
+    spaceHoldDelay: string;
+    spaceHoldDelayHint: string;
+    spaceHoldDelayMs: (ms: number) => string;
+    spaceEnterSend: string;
+    spaceEnterSendHint: string;
     autoSend: string;
     autoSendHint: string;
     silenceStop: string;

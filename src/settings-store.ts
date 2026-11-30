@@ -69,6 +69,10 @@ export const storedSettingsSchema = z
     hotkeyWinCtrl: z.boolean(),
     hotkeyWinShift: z.boolean(),
     hotkeyWinMeta: z.boolean(),
+    holdSpace: z.boolean(),
+    holdSpaceAnywhere: z.boolean(),
+    spaceHoldDelayMs: z.number().int().min(150).max(1000),
+    spaceEnterSend: z.boolean(),
     autoSend: z.boolean(),
     silenceStopSeconds: z.number().min(0).max(10),
   })
@@ -121,6 +125,10 @@ export const DEFAULT_SETTINGS: StoredSettings = {
     hotkeyWinCtrl: false,
     hotkeyWinShift: false,
     hotkeyWinMeta: false,
+    holdSpace: false,
+    holdSpaceAnywhere: true,
+    spaceHoldDelayMs: 300,
+    spaceEnterSend: true,
     autoSend: false,
     silenceStopSeconds: 0,
   };
