@@ -12,6 +12,25 @@ export type EngineId = (typeof ENGINE_IDS)[number];
 
 export const LANGUAGES = ["auto", "ru", "en", "de", "fr", "es", "pt", "it"] as const;
 
+export const aiPassContextSchema = z
+  .object({
+    project: z.string().max(300).optional(),
+    threadTitle: z.string().max(500).optional(),
+    draftBefore: z.string().max(1500).optional(),
+    recentMessages: z
+      .array(
+        z
+          .object({
+            role: z.enum(["user", "assistant"]),
+            text: z.string().max(800),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional(),
+  })
+  .strict();
+
 /** Что хост должен знать, чтобы распознать запись и привести текст в порядок. */
 export const voiceConfigSchema = z
   .object({
@@ -55,6 +74,7 @@ export const voiceConfigSchema = z
         enabled: z.boolean(),
         trigger: z.enum(["manual", "automatic"]).default("automatic"),
         mode: z.enum(AI_PASS_MODES).default("terms"),
+        threadContext: z.boolean().default(false),
         prompt: z.string().max(AI_PASS_PROMPT_LIMIT).default(""),
         baseUrl: z.string(),
         model: z.string(),
@@ -195,6 +215,7 @@ export const managementContract = defineRpcContract({
         mimeType: z.string(),
         filename: z.string().optional(),
         prompt: z.string().nullable().optional(),
+        context: aiPassContextSchema.optional(),
         timeoutMs: z.number().int().positive().optional(),
         uiLanguage: z.enum(UI_LANGUAGES).optional(),
       })
@@ -209,7 +230,13 @@ export const managementContract = defineRpcContract({
       .strict(),
   },
   improveText: {
-    input: z.object({ text: z.string().min(1).max(50000), uiLanguage: z.enum(UI_LANGUAGES).optional() }).strict(),
+    input: z
+      .object({
+        text: z.string().min(1).max(50000),
+        uiLanguage: z.enum(UI_LANGUAGES).optional(),
+        context: aiPassContextSchema.optional(),
+      })
+      .strict(),
     output: z.object({ ok: z.boolean(), text: z.string(), error: z.string().nullable() }).strict(),
   },
   historyList: {

@@ -74,8 +74,18 @@ test("steady background noise raises the speech threshold", () => {
 test("behavior is read from plugin settings", () => {
   assert.deepEqual(dictationBehaviorFromSettings({}), DEFAULT_DICTATION_BEHAVIOR);
   assert.deepEqual(
-    dictationBehaviorFromSettings({ autoSend: true, silenceStopSeconds: 1.5 }),
-    { autoSend: true, silenceStopSeconds: 1.5 },
+    dictationBehaviorFromSettings({
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      holdSpace: true,
+      sendOnEnterDuringTranscription: true,
+    }),
+    {
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      holdSpace: true,
+      sendOnEnterDuringTranscription: true,
+    },
   );
   assert.equal(dictationBehaviorFromSettings({ silenceStopSeconds: 99 }).silenceStopSeconds, 10);
   assert.equal(dictationBehaviorFromSettings({ silenceStopSeconds: "x" }).silenceStopSeconds, 0);
@@ -84,10 +94,25 @@ test("behavior is read from plugin settings", () => {
 test("new settings default to off and accept valid patches", () => {
   assert.equal(DEFAULT_SETTINGS.autoSend, false);
   assert.equal(DEFAULT_SETTINGS.silenceStopSeconds, 0);
-  assert.deepEqual(sanitizePatch({ autoSend: true, silenceStopSeconds: 1.5 }), {
-    autoSend: true,
-    silenceStopSeconds: 1.5,
-  });
+  assert.equal(DEFAULT_SETTINGS.holdSpace, false);
+  assert.equal(DEFAULT_SETTINGS.sendOnEnterDuringTranscription, false);
+  assert.equal(DEFAULT_SETTINGS.aiPassThreadContext, false);
+  assert.deepEqual(
+    sanitizePatch({
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      holdSpace: true,
+      sendOnEnterDuringTranscription: true,
+      aiPassThreadContext: true,
+    }),
+    {
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      holdSpace: true,
+      sendOnEnterDuringTranscription: true,
+      aiPassThreadContext: true,
+    },
+  );
   assert.deepEqual(sanitizePatch({ silenceStopSeconds: 60 }), {});
   assert.equal(mergeSettings({ silenceStopSeconds: 2 }).silenceStopSeconds, 2);
 });

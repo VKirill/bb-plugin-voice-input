@@ -533,6 +533,14 @@ function VoiceInputSettings() {
     try {
       await saving;
       if (
+        "autoSend" in patch ||
+        "silenceStopSeconds" in patch ||
+        "holdSpace" in patch ||
+        "sendOnEnterDuringTranscription" in patch
+      ) {
+        publishDictationBehavior(dictationBehaviorFromSettings({ ...(state?.settings ?? {}), ...patch }));
+      }
+      if (
         "hotkeyEnabled" in patch ||
         "hotkeyCode" in patch ||
         "hotkeyAlt" in patch ||
@@ -768,6 +776,18 @@ function VoiceInputSettings() {
             hint={t.dictation.hotkeyWindowsHint}
           />
           <Toggle
+            label={t.dictation.holdSpace}
+            hint={t.dictation.holdSpaceHint}
+            checked={values.holdSpace === true}
+            onChange={(next) => void save({ holdSpace: next })}
+          />
+          <Toggle
+            label={t.dictation.enterDuringTranscription}
+            hint={t.dictation.enterDuringTranscriptionHint}
+            checked={values.sendOnEnterDuringTranscription === true}
+            onChange={(next) => void save({ sendOnEnterDuringTranscription: next })}
+          />
+          <Toggle
             label={t.dictation.autoSend}
             hint={t.dictation.autoSendHint}
             checked={values.autoSend === true}
@@ -858,6 +878,12 @@ function VoiceInputSettings() {
                   onChange={(next) => void save({ aiPassMode: next })}
                 />
               </Row>
+              <Toggle
+                label={t.vocabulary.aiThreadContext}
+                hint={t.vocabulary.aiThreadContextHint}
+                checked={values.aiPassThreadContext === true}
+                onChange={(next) => void save({ aiPassThreadContext: next })}
+              />
               {values.aiPassMode === "intent" && (
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="voice-input-ai-prompt" className="text-sm">{t.vocabulary.aiPrompt}</label>

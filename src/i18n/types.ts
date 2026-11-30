@@ -56,6 +56,10 @@ export type Dictionary = {
     hotkeyPresetWinAltRight: string;
     hotkeyPresetWinAltLeft: string;
     hotkeyPresetWinCapsLock: string;
+    holdSpace: string;
+    holdSpaceHint: string;
+    enterDuringTranscription: string;
+    enterDuringTranscriptionHint: string;
     autoSend: string;
     autoSendHint: string;
     silenceStop: string;
@@ -83,6 +87,8 @@ export type Dictionary = {
     aiModeHint: string;
     aiModeTerms: string;
     aiModeIntent: string;
+    aiThreadContext: string;
+    aiThreadContextHint: string;
     aiPrompt: string;
     aiPromptHint: string;
     aiPromptReset: string;
@@ -167,6 +173,7 @@ export type Dictionary = {
     cancelRecording: string;
     finishRecording: string;
     transcribing: string;
+    transcribingAndSending: string;
     badgeLabel: (title: string) => string;
     badgeTitle: (title: string) => string;
   };

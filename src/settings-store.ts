@@ -50,6 +50,7 @@ export const storedSettingsSchema = z
     aiPassEnabled: z.boolean(),
     aiPassTrigger: z.enum(["manual", "automatic"]),
     aiPassMode: z.enum(AI_PASS_MODES),
+    aiPassThreadContext: z.boolean(),
     aiPassPrompt: z.string().max(AI_PASS_PROMPT_LIMIT),
     aiPassBaseUrl: z.string(),
     aiPassModel: z.string(),
@@ -69,6 +70,8 @@ export const storedSettingsSchema = z
     hotkeyWinCtrl: z.boolean(),
     hotkeyWinShift: z.boolean(),
     hotkeyWinMeta: z.boolean(),
+    holdSpace: z.boolean(),
+    sendOnEnterDuringTranscription: z.boolean(),
     autoSend: z.boolean(),
     silenceStopSeconds: z.number().min(0).max(10),
   })
@@ -102,6 +105,7 @@ export const DEFAULT_SETTINGS: StoredSettings = {
   aiPassEnabled: false,
   aiPassTrigger: "automatic",
   aiPassMode: "terms",
+  aiPassThreadContext: false,
   aiPassPrompt: "",
   aiPassBaseUrl: "https://api.openai.com/v1",
   aiPassModel: "",
@@ -121,6 +125,8 @@ export const DEFAULT_SETTINGS: StoredSettings = {
     hotkeyWinCtrl: false,
     hotkeyWinShift: false,
     hotkeyWinMeta: false,
+    holdSpace: false,
+    sendOnEnterDuringTranscription: false,
     autoSend: false,
     silenceStopSeconds: 0,
   };

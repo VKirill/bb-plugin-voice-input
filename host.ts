@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { hostname, platform } from "node:os";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { type EngineId, type VoiceConfig, voiceConfigSchema } from "./src/contract.js";
+import type { AiPassContext } from "./src/ai-pass-prompts.js";
 import { hostContract } from "./src/host-contract.js";
 import { hostSignals } from "./src/contract.js";
 import { downloadModel } from "./src/download.js";
@@ -58,7 +59,7 @@ const DEFAULT_CONFIG: VoiceConfig = {
     groqApiKey: "",
     groqKeyEnv: "",
   },
-  aiPass: { enabled: false, trigger: "automatic", mode: "terms", prompt: "", baseUrl: "https://api.openai.com/v1", model: "", apiKey: "", keyEnv: "" },
+  aiPass: { enabled: false, trigger: "automatic", mode: "terms", threadContext: false, prompt: "", baseUrl: "https://api.openai.com/v1", model: "", apiKey: "", keyEnv: "" },
   saveRecordings: true,
   keepDays: 14,
 };
@@ -229,7 +230,7 @@ type TranscriptionOutcome = {
 async function runTranscription(
   paths: HostPaths,
   config: VoiceConfig,
-  args: { audioPath: string; savedPath: string | null; prompt: string | null; timeoutMs: number },
+  args: { audioPath: string; savedPath: string | null; prompt: string | null; context?: AiPassContext; timeoutMs: number },
 ): Promise<TranscriptionOutcome> {
   const started = Date.now();
   let rawText: string;
@@ -270,7 +271,7 @@ async function runTranscription(
     rawText = response.text ?? "";
   }
 
-  const text = await finishTranscript(rawText, hint, config);
+  const text = await finishTranscript(rawText, hint, config, args.context);
   const outcome: TranscriptionOutcome = {
     engine: config.engine,
     durationMs: Date.now() - started,
@@ -298,6 +299,7 @@ async function executeAudioTranscription(
     mimeType: string;
     filename?: string;
     prompt?: string | null;
+    context?: AiPassContext;
     timeoutMs?: number;
     uiLanguage?: string;
   },
@@ -324,6 +326,7 @@ async function executeAudioTranscription(
       audioPath,
       savedPath,
       prompt: input.prompt ?? null,
+      context: input.context,
       timeoutMs: input.timeoutMs ?? 600_000,
     });
     return { ok: true as const, model: outcome.engine, text: outcome.text, rawText: outcome.rawText };
@@ -461,11 +464,11 @@ export default experimental_defineHostEntry({
       return { ok: false as const, text: "", error: res.message };
     },
 
-    improveText: async ({ text, uiLanguage }, context) => {
+    improveText: async ({ text, uiLanguage, context }, contextArg) => {
       try {
-        const config = await readConfigWithSecrets(hostPaths(context.experimental_paths.dataDir));
+        const config = await readConfigWithSecrets(hostPaths(contextArg.experimental_paths.dataDir));
         if (uiLanguage) config.uiLanguage = uiLanguage;
-        return { ok: true, text: await postprocess(text, config, () => {}, true), error: null };
+        return { ok: true, text: await postprocess(text, config, () => {}, true, context), error: null };
       } catch (error) {
         return { ok: false, text: "", error: error instanceof Error ? error.message : String(error) };
       }
