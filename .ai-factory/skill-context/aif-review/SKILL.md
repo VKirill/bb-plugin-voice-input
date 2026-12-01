@@ -1,8 +1,8 @@
 <!-- bb-aif-helper:review:start -->
-<!-- review-model: acp-antigravity/gemini-4-argon?reasoning=high -->
+<!-- review-model: acp-antigravity/gemini-4-carbon?reasoning=high -->
 ## Review delegation (managed by BB AIF Helper)
 
-The project owner chose `acp-antigravity/gemini-4-argon?reasoning=high` (BB provider/model?reasoning&tier) to run `/aif-review` (independent code review for risks, correctness and code quality) in an isolated read-only BB worker thread in this same workspace.
+The project owner chose `acp-antigravity/gemini-4-carbon?reasoning=high` (BB provider/model?reasoning&tier) to run `/aif-review` (independent code review for risks, correctness and code quality) in an isolated read-only BB worker thread in this same workspace.
 
 If your own prompt already says you are the delegated reviewer worker (or forbids calling `spawn-checker`), ignore this block and run `/aif-review` directly in this thread.
 
@@ -29,7 +29,7 @@ bb plugin run aif-chat spawn-checker --role review --target '<label>' --brief '<
    - If `delegated` is `false` (the quick toggle is OFF or the role switched to `self`), do NOT treat it as an error — execute `/aif-review` directly in this thread as usual.
    - If `delegated` is `true`, take `id` and wait: Wait with `bb plugin run aif-chat wait-worker --worker <id> --json`, then call it again with `--after <seq>` from its previous answer: it answers within two minutes with `state`, `seq`, `quietForMs` (time since the worker's last event) and `output` (the worker's latest report) and sees everything that happened between two calls. `working`: call again. `idle`: a complete final report in the form its brief asks for means done; an empty or interim one ("waiting for the tests") means it still works in the background (some agents pause while a command runs and resume by themselves), so call again. Whatever the state, once `quietForMs` passes 480000 and the worker is not done (`working`, or `idle` with such a report), send it nothing and ask the owner whether to keep waiting, restart the task or do it yourself; a worker waiting for an approval shows up this way too. `stopped`: someone stopped it; ask the owner. `failed`: its run failed; handle it as a BB failure. Before you restart a task or do it yourself, run `bb thread stop <id>` and archive the old worker, so it never writes into the files later.
 
-4. When the worker finishes, publish in this parent chat: a short header naming the model (`acp-antigravity/gemini-4-argon?reasoning=high`) and thread id (`<id>`), then the worker's complete report, and its exact final `aif-gate-result` fenced JSON block as the very last block in this parent chat (nothing after the gate fence!), then archive the worker with `bb thread archive <id>`.
+4. When the worker finishes, publish in this parent chat: a short header naming the model (`acp-antigravity/gemini-4-carbon?reasoning=high`) and thread id (`<id>`), then the worker's complete report, and its exact final `aif-gate-result` fenced JSON block as the very last block in this parent chat (nothing after the gate fence!), then archive the worker with `bb thread archive <id>`.
 
 5. If `spawn-checker` fails (non-zero exit) or `wait-worker` returns `failed`, report the error and run `/aif-review` yourself; do not repeat the same error. Use no `node` commands in this flow. In PowerShell the BB variables are `$env:BB_PROJECT_ID`, `$env:BB_THREAD_ID` and `$env:BB_ENVIRONMENT_ID`, not `$BB_PROJECT_ID`.
 <!-- bb-aif-helper:review:end -->
