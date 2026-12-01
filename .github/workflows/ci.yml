@@ -1,0 +1,57 @@
+name: CI and version tag
+# Runs only on the maintainer's own runners. No pull_request trigger: code from forks never reaches them.
+# A green check on main tags the package.json version (vX.Y.Z) if that tag is missing;
+# BB installs this plugin by semver tag, so the tag is the release.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'VKirill/bb-plugin-voice-input'
+    runs-on: [self-hosted, linux-ci]
+    timeout-minutes: 20
+    env:
+      BB_TELEMETRY: 'false'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: node -v
+      - run: npm ci --include=dev --no-audit --no-fund --fetch-retries=5
+      - run: npm run typecheck
+      - run: npm test
+      - name: Embedded Python assets match python/
+        run: |
+          npm run embed
+          git diff --exit-code -- src/embedded-assets.generated.ts
+      # A pinned BB CLI builds the plugin bundle without a running server.
+      - run: npm exec --yes --package=bb-app@0.49.0 -- bb plugin build .
+
+  tag:
+    name: Tag package version
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'VKirill/bb-plugin-voice-input'
+    runs-on: [self-hosted, linux-ci]
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: version-tag-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+      # No npm install or plugin code runs in this write-enabled job.
+      - name: Create a version tag if missing
+        run: node .github/scripts/tag-version.mjs
