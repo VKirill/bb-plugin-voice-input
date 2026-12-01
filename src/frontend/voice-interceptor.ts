@@ -6,6 +6,7 @@
 import { getComposerCaretOffset, rememberComposerCaretFromDocument } from "./composer-insert.ts";
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
 import { manualImprovement } from "./manual-improvement.ts";
+import { mountActiveSessionKeys } from "./session-keys.ts";
 import {
   DICTATION_BEHAVIOR_EVENT,
   dictationBehaviorFromSettings,
@@ -167,13 +168,14 @@ export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarge
     : { kind: "new-thread", projectId, originPath, threadTitle: "", promptContext };
 }
 
-export function toggleVoiceRecording() {
+export function toggleVoiceRecording(root?: HTMLElement | null) {
   const snapshot = globalVoiceSession.getSnapshot();
   if (snapshot.state === "recording") {
     void globalVoiceSession.stopAndTranscribe();
   } else if (snapshot.state === "idle") {
+    const composer = manualImprovement.getComposerForElement(root ?? null);
     const target = resolveCurrentVoiceTarget();
-    void globalVoiceSession.startRecording(target);
+    void globalVoiceSession.startRecording(target, composer ?? undefined);
   }
 }
 
@@ -298,8 +300,28 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const hotkeyPlatform = detectHotkeyPlatform();
   let hotkeyConfig: VoiceHotkeyConfig = readPublishedHotkeyConfig();
+  let currentBehavior: DictationBehavior = readDictationBehavior();
+  globalVoiceSession.setBehavior(currentBehavior);
   let pttState: PttState = createPttState();
   let pttTimer: number | null = null;
+
+  const sessionKeys = mountActiveSessionKeys({
+    doc: document,
+    win: window,
+    sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    requestSendAfterTranscription: () => globalVoiceSession.requestSendAfterTranscription(),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
+    focusComposer: (root) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      if (composer && typeof (composer as { focus?: () => void }).focus === "function") {
+        (composer as { focus: () => void }).focus();
+        return;
+      }
+      root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+    },
+  });
   // Пока клавишу держат, человек сам решает, когда закончить: тишина не в счёт.
   globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding");
 
@@ -417,7 +439,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const onBehaviorConfig = (event: Event) => {
     const detail = (event as CustomEvent<DictationBehavior>).detail;
-    globalVoiceSession.setBehavior(detail && typeof detail === "object" ? detail : readDictationBehavior());
+    currentBehavior = detail && typeof detail === "object" ? detail : readDictationBehavior();
+    globalVoiceSession.setBehavior(currentBehavior);
   };
 
   const onSelectionChange = () => {
@@ -683,6 +706,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       cancelBtn.setAttribute("aria-label", words().voice.cancelRecording);
     }
 
+    const transcribingLabel = snapshot.sendingPending ? words().voice.transcribingAndSending : words().voice.transcribing;
+
     // Обновляем состояние кнопки подтверждения / спиннера
     if (confirmBtnElement) {
       if (isTranscribing) {
@@ -690,8 +715,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         confirmBtnElement.style.opacity = "0.75";
         confirmBtnElement.style.cursor = "default";
         confirmBtnElement.innerHTML = SPINNER_SVG;
-        confirmBtnElement.title = words().voice.transcribing;
-        confirmBtnElement.setAttribute("aria-label", words().voice.transcribing);
+        confirmBtnElement.title = transcribingLabel;
+        confirmBtnElement.setAttribute("aria-label", transcribingLabel);
       } else {
         confirmBtnElement.disabled = false;
         confirmBtnElement.style.opacity = "1";
@@ -704,7 +729,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
     // Обновляем таймер при необходимости
     if (timerElement) {
-      const nextText = isTranscribing ? words().voice.transcribing : formatDuration(globalVoiceSession.getDurationMs());
+      const nextText = isTranscribing ? transcribingLabel : formatDuration(globalVoiceSession.getDurationMs());
       if (timerElement.textContent !== nextText) {
         timerElement.textContent = nextText;
       }
@@ -835,15 +860,18 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   let lastSessionState: string = "idle";
   let lastTargetId: string = "";
+  let lastSendingPending = false;
 
   const onSessionChange = () => {
     const snapshot = globalVoiceSession.getSnapshot();
     const targetId = `${snapshot.target?.kind}:${snapshot.target?.threadId ?? ""}:${snapshot.target?.threadTitle ?? ""}`;
+    const sendingPending = snapshot.sendingPending === true;
 
     // Запускаем пересчёт DOM только при смене статуса сессии или целевого чата
-    if (snapshot.state !== lastSessionState || targetId !== lastTargetId) {
+    if (snapshot.state !== lastSessionState || targetId !== lastTargetId || sendingPending !== lastSendingPending) {
       lastSessionState = snapshot.state;
       lastTargetId = targetId;
+      lastSendingPending = sendingPending;
 
       if (snapshot.state !== "idle") {
         if (syncIntervalId === null) {
@@ -860,6 +888,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         }
       }
       syncBarPosition();
+      sessionKeys.notifySessionStateChanged();
     }
   };
 
@@ -907,6 +936,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     window.removeEventListener(HOTKEY_EVENT, onHotkeyConfig);
     window.removeEventListener(DICTATION_BEHAVIOR_EVENT, onBehaviorConfig);
     window.removeEventListener("blur", onWindowBlur);
+    sessionKeys.dispose();
     clearPttTimer();
 
     document.removeEventListener("pointerdown", handleMicTrigger, { capture: true });

@@ -3,6 +3,7 @@
 // от смены вкладок, роутинга или размонтирования компонентов PromptBox.
 
 import { toast } from "sonner";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import {
   findComposerEditor,
   getComposerPlainText,
@@ -13,7 +14,13 @@ import {
 } from "./composer-insert.ts";
 import { frontendLanguage, words } from "./words.ts";
 import { manualImprovement } from "./manual-improvement.ts";
-import { captureComposerDestination, currentComposerRoute, deliverToComposer, type ComposerDestination } from "./composer-delivery.ts";
+import {
+  captureComposerDestination,
+  captureDestinationFromComposer,
+  currentComposerRoute,
+  deliverToComposer,
+  type ComposerDestination,
+} from "./composer-delivery.ts";
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
 import { getDictationSettings, manualEditingEnabled } from "./dictation-settings.ts";
 
@@ -34,6 +41,7 @@ export interface VoiceSessionSnapshot {
   levels: number[];
   target: VoiceTarget | null;
   error: string | null;
+  sendingPending?: boolean;
 }
 
 export type TranscribeFunction = (args: {
@@ -46,6 +54,13 @@ export type TranscribeFunction = (args: {
   threadTitle?: string;
   uiLanguage?: string;
 }) => Promise<{ ok: boolean; text: string; rawText?: string; error: string | null }>;
+
+export type StopAndTranscribeOptions =
+  | TranscribeFunction
+  | {
+      transcribeFn?: TranscribeFunction;
+      forceSend?: boolean;
+    };
 
 function resolveAudioMimeType(): string {
   if (typeof MediaRecorder === "undefined") {
@@ -132,6 +147,7 @@ export class GlobalVoiceSession {
   private autoStopSuppressed: () => boolean = () => false;
   private finalAbort: AbortController | null = null;
   private composerDestination: ComposerDestination | null = null;
+  private forceSendPending = false;
 
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -250,14 +266,17 @@ export class GlobalVoiceSession {
     }
   }
 
-  public async startRecording(target: VoiceTarget): Promise<boolean> {
+  public async startRecording(target: VoiceTarget, composer?: PluginComposerApi): Promise<boolean> {
     if (this.snapshot.state === "recording" || this.snapshot.state === "transcribing") {
       return false;
     }
 
     const generation = ++this.recordingGeneration;
     this.behavior = readDictationBehavior();
-    this.composerDestination = captureComposerDestination(target);
+    this.forceSendPending = false;
+    this.composerDestination = composer
+      ? captureDestinationFromComposer(composer)
+      : captureComposerDestination(target);
     if (this.composerDestination) manualImprovement.clear(this.composerDestination.key);
     this.recordedChunks = [];
     this.updateSnapshot({
@@ -266,6 +285,7 @@ export class GlobalVoiceSession {
       durationMs: 0,
       levels: [0, 0, 0, 0, 0],
       error: null,
+      sendingPending: false,
     });
 
     try {
@@ -395,10 +415,22 @@ export class GlobalVoiceSession {
     }
   }
 
-  public async stopAndTranscribe(customTranscribeFn?: TranscribeFunction): Promise<void> {
+  public requestSendAfterTranscription(): boolean {
+    if (this.snapshot.state !== "transcribing") {
+      return false;
+    }
+    this.forceSendPending = true;
+    this.updateSnapshot({ sendingPending: true });
+    return true;
+  }
+
+  public async stopAndTranscribe(options?: StopAndTranscribeOptions): Promise<void> {
     if (this.snapshot.state !== "recording") {
       return;
     }
+
+    const customTranscribeFn = typeof options === "function" ? options : options?.transcribeFn;
+    const explicitForceSend = typeof options === "object" && options !== null && options.forceSend === true;
 
     const currentTarget = this.snapshot.target;
     const recorder = this.mediaRecorder;
@@ -406,9 +438,13 @@ export class GlobalVoiceSession {
     const generation = this.recordingGeneration;
     const destination = this.composerDestination;
     const settings = getDictationSettings();
-    const autoSend = settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled && (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
+    const passiveAutoSend =
+      settings.ready &&
+      this.behavior.autoSend &&
+      !(settings.aiPassEnabled && (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
 
-    this.updateSnapshot({ state: "transcribing" });
+    this.forceSendPending = explicitForceSend;
+    this.updateSnapshot({ state: "transcribing", sendingPending: explicitForceSend });
 
     await new Promise<void>((resolve) => {
       if (!recorder || recorder.state === "inactive") {
@@ -437,7 +473,8 @@ export class GlobalVoiceSession {
     const transcriptionGeneration = this.recordingGeneration;
 
     if (duration < 500 || this.recordedChunks.length === 0) {
-      this.updateSnapshot({ state: "idle", target: null });
+      this.forceSendPending = false;
+      this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
       this.notifyError(words().voice.tooShort);
       return;
     }
@@ -507,7 +544,9 @@ export class GlobalVoiceSession {
             ? String((payload.error as { message: unknown }).message)
             : null;
 
-      this.updateSnapshot({ state: "idle", target: null });
+      const finalForceSend = Boolean(explicitForceSend || this.forceSendPending);
+      this.forceSendPending = false;
+      this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
 
       if (!isOk || !text) {
         this.notifyError(errorMessage || words().voice.notRecognized);
@@ -515,12 +554,20 @@ export class GlobalVoiceSession {
       }
 
       this.finalAbort = null;
-      await this.deliverTranscript(text, currentTarget, typeof payload.rawText === "string" ? payload.rawText : text,
-        destination, autoSend, () => transcriptionGeneration === this.recordingGeneration);
+      await this.deliverTranscript(
+        text,
+        currentTarget,
+        typeof payload.rawText === "string" ? payload.rawText : text,
+        destination,
+        finalForceSend || passiveAutoSend,
+        () => transcriptionGeneration === this.recordingGeneration,
+        finalForceSend,
+      );
     } catch (err) {
       if (transcriptionGeneration !== this.recordingGeneration) return;
       this.finalAbort = null;
-      this.updateSnapshot({ state: "idle", target: null });
+      this.forceSendPending = false;
+      this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
       const msg =
         err instanceof DOMException && err.name === "AbortError"
           ? words().voice.timeout
@@ -595,14 +642,16 @@ export class GlobalVoiceSession {
   }
 
   private async deliverTranscript(text: string, target: VoiceTarget | null, rawText: string = text,
-    destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true) {
+    destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true,
+    forceSend = false) {
     if (!target || !isCurrent()) return;
 
     if (destination) {
       const offset = currentComposerRoute() === destination.route
         ? resolveComposerInsertOffset(destination.composer.draft.text.length) : null;
       const delivered = await deliverToComposer(destination, text, rawText,
-        { offset, autoSend, track: manualEditingEnabled(), isCurrent, canAutoSend: () => {
+        { offset, autoSend, track: !forceSend && manualEditingEnabled(), isCurrent, canAutoSend: () => {
+          if (forceSend) return true;
           const settings = getDictationSettings();
           return settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled &&
             (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
@@ -736,9 +785,10 @@ export class GlobalVoiceSession {
   public cancelRecording() {
     this.finalAbort?.abort();
     this.finalAbort = null;
+    this.forceSendPending = false;
     this.cleanupAudio();
     this.recordedChunks = [];
-    this.updateSnapshot({ state: "idle", target: null, error: null });
+    this.updateSnapshot({ state: "idle", target: null, error: null, sendingPending: false });
   }
 
   public setBehavior(behavior: DictationBehavior) {

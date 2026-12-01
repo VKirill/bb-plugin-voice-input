@@ -56,6 +56,8 @@ export type Dictionary = {
     hotkeyPresetWinAltRight: string;
     hotkeyPresetWinAltLeft: string;
     hotkeyPresetWinCapsLock: string;
+    enterDuringTranscription: string;
+    enterDuringTranscriptionHint: string;
     autoSend: string;
     autoSendHint: string;
     showDictationConfirmation: string;
@@ -177,6 +179,7 @@ export type Dictionary = {
     cancelRecording: string;
     finishRecording: string;
     transcribing: string;
+    transcribingAndSending: string;
     badgeLabel: (title: string) => string;
     badgeTitle: (title: string) => string;
   };
