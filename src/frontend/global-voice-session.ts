@@ -41,6 +41,9 @@ export type TranscribeFunction = (args: {
   mimeType: string;
   filename: string;
   prompt?: string | null;
+  threadId?: string;
+  projectId?: string;
+  threadTitle?: string;
   uiLanguage?: string;
 }) => Promise<{ ok: boolean; text: string; rawText?: string; error: string | null }>;
 
@@ -480,6 +483,9 @@ export class GlobalVoiceSession {
         mimeType: this.mimeType,
         filename: `recording.${ext}`,
         prompt: currentTarget?.promptContext ?? null,
+        ...(currentTarget?.threadId ? { threadId: currentTarget.threadId } : {}),
+        ...(currentTarget?.projectId ? { projectId: currentTarget.projectId } : {}),
+        ...(currentTarget?.threadTitle ? { threadTitle: currentTarget.threadTitle } : {}),
         uiLanguage: frontendLanguage(),
       });
 

@@ -24,10 +24,13 @@ import {
 import {
   AI_SERVICE_ID,
   ENGINE_IDS,
+  aiPassContextSchema,
   hostSignals,
   managementContract,
   type VoiceConfig,
 } from "./src/contract.js";
+import type { AiPassContext } from "./src/ai-pass-prompts.js";
+import { resolveThreadContext } from "./src/thread-context.js";
 import { dictionary, UI_LANGUAGES, type UiLanguage } from "./src/i18n/index.js";
 import {
   DEFAULT_SETTINGS,
@@ -167,6 +170,9 @@ export const rpcContract = defineRpcContract({
       mimeType: z.string(),
       filename: z.string().optional(),
       prompt: z.string().nullable().optional(),
+      threadId: z.string().max(200).optional(),
+      projectId: z.string().max(200).optional(),
+      threadTitle: z.string().max(500).optional(),
       uiLanguage: z.enum(UI_LANGUAGES).optional(),
     }),
     output: z.object({
@@ -177,7 +183,17 @@ export const rpcContract = defineRpcContract({
     }),
   },
   improveText: {
-    input: managementContract.improveText.input,
+    input: z
+      .object({
+        text: z.string().min(1).max(50000),
+        uiLanguage: z.enum(UI_LANGUAGES).optional(),
+        threadId: z.string().max(200).optional(),
+        projectId: z.string().max(200).optional(),
+        threadTitle: z.string().max(500).optional(),
+        draftBefore: z.string().max(1500).optional(),
+        context: aiPassContextSchema.optional(),
+      })
+      .strict(),
     output: managementContract.improveText.output,
   },
 });
@@ -254,6 +270,9 @@ export default async function plugin(bb: BbPluginApi) {
         enabled: values.aiPassEnabled,
         trigger: values.aiPassTrigger,
         mode: values.aiPassMode,
+        threadContext: values.aiPassThreadContext,
+        contextMessages: values.aiPassContextMessages,
+        contextDraft: values.aiPassContextDraft,
         prompt: values.aiPassPrompt,
         baseUrl: values.aiPassBaseUrl,
         model: values.aiPassModel,
@@ -575,28 +594,70 @@ export default async function plugin(bb: BbPluginApi) {
       try {
         // ИИ-проход — облачный вызов: при ключе на сервере машина не нужна.
         const config = await serverConfig(input.uiLanguage);
+        const context =
+          config.aiPass.enabled && config.aiPass.threadContext
+            ? (input.context ??
+              (await resolveThreadContext(safeSdk(bb), {
+                threadId: input.threadId,
+                projectId: input.projectId,
+                threadTitle: input.threadTitle,
+                draftBefore: input.draftBefore,
+                maxMessages: config.aiPass.contextMessages,
+                includeDraft: config.aiPass.contextDraft,
+              })))
+            : undefined;
         if (resolveAiPassKey(config).key) {
-          return { ok: true, text: await postprocess(input.text, config, () => {}, true), error: null };
+          return { ok: true, text: await postprocess(input.text, config, () => {}, true, context), error: null };
         }
         const hostId = await resolveHostId(bb, host, (await readSettings()).machine || undefined);
-        return await host.call("improveText", input, { hostId, timeoutMs: 40_000 });
+        return await host.call(
+          "improveText",
+          {
+            text: input.text,
+            ...(input.uiLanguage === undefined ? {} : { uiLanguage: input.uiLanguage }),
+            ...(context === undefined ? {} : { context }),
+          },
+          { hostId, timeoutMs: 40_000 },
+        );
       } catch (error) {
         return { ok: false, text: "", error: describe(error) };
       }
     },
   });
 
+  function safeSdk(api: BbPluginApi) {
+    try {
+      return api.sdk;
+    } catch {
+      return null;
+    }
+  }
+
   async function transcribeFromAudio(input: {
     audioBase64: string;
     mimeType: string;
     filename?: string;
     prompt?: string | null;
+    threadId?: string;
+    projectId?: string;
+    threadTitle?: string;
     uiLanguage?: UiLanguage;
   }) {
     const config = await serverConfig(input.uiLanguage);
+    const context =
+      config.aiPass.enabled && config.aiPass.threadContext
+        ? await resolveThreadContext(safeSdk(bb), {
+            threadId: input.threadId,
+            projectId: input.projectId,
+            threadTitle: input.threadTitle,
+            draftBefore: input.prompt,
+            maxMessages: config.aiPass.contextMessages,
+            includeDraft: config.aiPass.contextDraft,
+          })
+        : undefined;
     if (isCloudEngine(config.engine) && !cloudKeyEnv(config, config.engine)) {
       const key = cloudKey(config, config.engine);
-      if (key) return await transcribeOnServer({ ...config, engine: config.engine }, key, input);
+      if (key) return await transcribeOnServer({ ...config, engine: config.engine }, key, input, context);
     }
     const hostId = await resolveHostId(bb, host, (await readSettings()).machine || undefined);
     return await host.call(
@@ -606,6 +667,7 @@ export default async function plugin(bb: BbPluginApi) {
         mimeType: input.mimeType,
         ...(input.filename === undefined ? {} : { filename: input.filename }),
         ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+        ...(context === undefined ? {} : { context }),
         ...(input.uiLanguage === undefined ? {} : { uiLanguage: input.uiLanguage }),
         timeoutMs: TRANSCRIBE_TIMEOUT_MS,
       },
@@ -622,6 +684,7 @@ export default async function plugin(bb: BbPluginApi) {
     config: VoiceConfig & { engine: "openai" | "google" | "groq" },
     key: string,
     input: { audioBase64: string; mimeType: string; filename?: string },
+    context?: AiPassContext,
   ): Promise<{ ok: boolean; text: string; rawText?: string; error: string | null }> {
     const mimeType = input.mimeType.split(";")[0]?.trim() || "application/octet-stream";
     const filename =
@@ -637,7 +700,7 @@ export default async function plugin(bb: BbPluginApi) {
         prompt: hint,
         timeoutMs: TRANSCRIBE_TIMEOUT_MS,
       });
-      return { ok: true, text: await finishTranscript(rawText, hint, config), rawText, error: null };
+      return { ok: true, text: await finishTranscript(rawText, hint, config, context), rawText, error: null };
     } catch (error) {
       const message = describe(error);
       return {

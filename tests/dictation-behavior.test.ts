@@ -84,10 +84,26 @@ test("behavior is read from plugin settings", () => {
 test("new settings default to off and accept valid patches", () => {
   assert.equal(DEFAULT_SETTINGS.autoSend, false);
   assert.equal(DEFAULT_SETTINGS.silenceStopSeconds, 0);
-  assert.deepEqual(sanitizePatch({ autoSend: true, silenceStopSeconds: 1.5 }), {
-    autoSend: true,
-    silenceStopSeconds: 1.5,
-  });
+  assert.equal(DEFAULT_SETTINGS.aiPassThreadContext, false);
+  assert.equal(DEFAULT_SETTINGS.aiPassContextMessages, 6);
+  assert.equal(DEFAULT_SETTINGS.aiPassContextDraft, true);
+  assert.deepEqual(
+    sanitizePatch({
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      aiPassThreadContext: true,
+      aiPassContextMessages: 10,
+      aiPassContextDraft: false,
+    }),
+    {
+      autoSend: true,
+      silenceStopSeconds: 1.5,
+      aiPassThreadContext: true,
+      aiPassContextMessages: 10,
+      aiPassContextDraft: false,
+    },
+  );
   assert.deepEqual(sanitizePatch({ silenceStopSeconds: 60 }), {});
+  assert.deepEqual(sanitizePatch({ aiPassContextMessages: 99 }), {});
   assert.equal(mergeSettings({ silenceStopSeconds: 2 }).silenceStopSeconds, 2);
 });
