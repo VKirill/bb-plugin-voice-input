@@ -286,7 +286,7 @@ git:
   # If false, /aif-plan full and /aif-plan ultra still create plan artifacts
   # but stay on the current branch (using slug-named artifacts in no-git mode)
   # Default: true when git is enabled
-  create_branches: false
+  create_branches: true
 
   # Branch name prefix for new features
   # Applies only when create_branches = true

@@ -442,5 +442,12 @@
       }
     }
   ],
-  "extensions": []
+  "extensions": [],
+  "phases": {
+    "implement": {
+      "agent": "bb",
+      "model": "devin/swe-2-1-medium?reasoning=high&parallel=4",
+      "timeoutMs": 14400000
+    }
+  }
 }
