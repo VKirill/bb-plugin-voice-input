@@ -7,6 +7,7 @@ import { getComposerCaretOffset, rememberComposerCaretFromDocument } from "./com
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
 import { manualImprovement } from "./manual-improvement.ts";
 import { mountActiveSessionKeys } from "./session-keys.ts";
+import { mountSpaceHoldDictation } from "./space-hold.ts";
 import {
   DICTATION_BEHAVIOR_EVENT,
   dictationBehaviorFromSettings,
@@ -174,7 +175,7 @@ export function toggleVoiceRecording(root?: HTMLElement | null) {
     void globalVoiceSession.stopAndTranscribe();
   } else if (snapshot.state === "idle") {
     const composer = manualImprovement.getComposerForElement(root ?? null);
-    const target = resolveCurrentVoiceTarget();
+    const target = resolveCurrentVoiceTarget(root);
     void globalVoiceSession.startRecording(target, composer ?? undefined);
   }
 }
@@ -305,6 +306,15 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
   let pttState: PttState = createPttState();
   let pttTimer: number | null = null;
 
+  const focusComposer = (root: HTMLElement) => {
+    const composer = manualImprovement.getComposerForElement(root);
+    if (composer && typeof (composer as { focus?: () => void }).focus === "function") {
+      (composer as { focus: () => void }).focus();
+      return;
+    }
+    root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+  };
+
   const sessionKeys = mountActiveSessionKeys({
     doc: document,
     win: window,
@@ -313,17 +323,38 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
     requestSendAfterTranscription: () => globalVoiceSession.requestSendAfterTranscription(),
     cancelRecording: () => globalVoiceSession.cancelRecording(),
-    focusComposer: (root) => {
+    focusComposer,
+  });
+  const spaceDictation = mountSpaceHoldDictation({
+    doc: document,
+    win: window,
+    holdSpaceEnabled: () => currentBehavior.holdSpace,
+    holdSpaceAnywhere: () => currentBehavior.holdSpaceAnywhere,
+    holdDelayMs: () => currentBehavior.spaceHoldDelayMs,
+    spaceEnterSend: () => currentBehavior.spaceEnterSend,
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    startRecording: async (root) => {
+      rememberComposerCaretFromDocument();
       const composer = manualImprovement.getComposerForElement(root);
-      if (composer && typeof (composer as { focus?: () => void }).focus === "function") {
-        (composer as { focus: () => void }).focus();
+      const target = resolveCurrentVoiceTarget(root);
+      return await globalVoiceSession.startRecording(target, composer ?? undefined);
+    },
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
+    insertSpace: (root) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      if (composer) {
+        composer.insert(" ");
         return;
       }
-      root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+      try {
+        document.execCommand("insertText", false, " ");
+      } catch {}
     },
+    focusComposer,
   });
   // Пока клавишу держат, человек сам решает, когда закончить: тишина не в счёт.
-  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding");
+  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding" || spaceDictation.isHolding());
 
   const applyPttAction = (action: "start" | "stop" | "cancel" | "none") => {
     if (action === "cancel") {
@@ -889,6 +920,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       }
       syncBarPosition();
       sessionKeys.notifySessionStateChanged();
+      spaceDictation.notifySessionStateChanged();
     }
   };
 
@@ -937,6 +969,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     window.removeEventListener(DICTATION_BEHAVIOR_EVENT, onBehaviorConfig);
     window.removeEventListener("blur", onWindowBlur);
     sessionKeys.dispose();
+    spaceDictation.dispose();
     clearPttTimer();
 
     document.removeEventListener("pointerdown", handleMicTrigger, { capture: true });

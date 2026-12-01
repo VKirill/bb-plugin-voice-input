@@ -58,6 +58,15 @@ export type Dictionary = {
     hotkeyPresetWinCapsLock: string;
     enterDuringTranscription: string;
     enterDuringTranscriptionHint: string;
+    holdSpace: string;
+    holdSpaceHint: string;
+    holdSpaceAnywhere: string;
+    holdSpaceAnywhereHint: string;
+    spaceHoldDelay: string;
+    spaceHoldDelayHint: string;
+    spaceHoldDelayMs: (ms: number) => string;
+    spaceEnterSend: string;
+    spaceEnterSendHint: string;
     autoSend: string;
     autoSendHint: string;
     showDictationConfirmation: string;
