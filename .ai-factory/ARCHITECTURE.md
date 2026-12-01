@@ -1,6 +1,6 @@
 ---
-title: Архитектура BB Voice Input
-pattern: Layered Architecture (адаптирована к трём средам выполнения BB-плагина)
+title: BB Voice Input Architecture
+pattern: Layered Architecture (adapted to the three runtimes of a BB plugin)
 updated: 2026-12-01
 sources:
   - .ai-factory/DESCRIPTION.md
@@ -10,84 +10,84 @@ sources:
   - src/
 ---
 
-# Архитектура: многослойная, по средам выполнения
+# Architecture: Layered, by Runtime
 
-## Обзор
+## Overview
 
-BB Voice Input — небольшой плагин одного автора с одной поставкой: BB собирает его в `dist/` и запускает. Сложность проекта не в предметной модели, а в том, что код выполняется в **трёх средах**: на сервере BB, на машине распознавания (BB host) и в браузере. Поэтому выбрана простая многослойная архитектура (Layered), где роль «контроллеров» играют три точки входа, а общий код в `src/` разделён на слои по тому, какой ввод-вывод ему разрешён.
+BB Voice Input is a small plugin with one author and one deliverable: BB builds it into `dist/` and runs it. The complexity is not in the domain model but in the fact that the code runs in **three runtimes**: on the BB server, on the recognition machine (BB host) and in the browser. That is why a simple Layered Architecture was chosen: the three entry points play the role of "controllers", and the shared code in `src/` is split into layers by the kind of I/O it is allowed to do.
 
-Документ описывает **существующую структуру**, а не идеальную: переносить файлы в папки `Controllers/` или `Services/` не нужно. Схема компонентов и путь записи для читателей-людей — в `docs/architecture.md`.
+This document describes the **existing structure**, not an ideal one: there is no need to move files into `Controllers/` or `Services/` folders. The component diagram and the recording path for human readers are in `docs/architecture.md`.
 
-## Обоснование выбора
+## Decision Rationale
 
-- **Тип проекта:** BB-плагин (Plugin SDK `0.6.104`) — ИИ-сервис распознавания речи, страница настроек, действия композера, CLI.
-- **Стек:** TypeScript (strict, ES-модули), React 19, Zod 4, Python 3 для локальных движков.
-- **Главный фактор:** один разработчик, низкая сложность предметной области, одна единица развёртывания. Модули (Structured Modules) и Explicit Architecture дали бы лишнюю формальность, а микросервисы не нужны: среды выполнения задаёт BB, а не проект.
-- **Что важно на самом деле:** жёсткие границы между средами выполнения и между чистой логикой текста и кодом с вводом-выводом.
+- **Project type:** a BB plugin (Plugin SDK `0.6.104`) — a speech recognition AI service, a settings page, composer actions, a CLI.
+- **Tech stack:** TypeScript (strict, ES modules), React 19, Zod 4, Python 3 for local engines.
+- **Key factor:** one developer, low domain complexity, a single deployment unit. Structured Modules and Explicit Architecture would add needless formality, and microservices are not needed: the runtimes are defined by BB, not by the project.
+- **What actually matters:** hard boundaries between runtimes and between pure text-processing logic and code that does I/O.
 
-## Структура папок
+## Folder Structure
 
 ```text
 bb-plugin-voice-input/
-├── server.ts                  # ВХОД: сервер BB — RPC настроек, ИИ-сервис local-voice, CLI, рассылка конфига
-├── host.ts                    # ВХОД: машина распознавания — hostContract, транскрипция, improveText, история
-├── app.tsx                    # ВХОД: браузер — страница настроек, действия композера, жизненный цикл записи
+├── server.ts                  # ENTRY: BB server — settings RPC, local-voice AI service, CLI, config delivery
+├── host.ts                    # ENTRY: recognition machine — hostContract, transcription, improveText, history
+├── app.tsx                    # ENTRY: browser — settings page, composer actions, recording lifecycle
 ├── src/
-│   ├── contract.ts            # КОНТРАКТЫ: схема конфига, движки, managementContract (Zod)
+│   ├── contract.ts            # CONTRACTS: config schema, engines, managementContract (Zod)
 │   ├── host-contract.ts       #   hostContract = managementContract
-│   ├── settings-store.ts      #   валидация и значения по умолчанию для настроек плагина
-│   ├── ai-pass-prompts.ts     #   промпты ИИ-прохода и их лимиты
-│   ├── i18n/                  #   словари интерфейса (8 языков) — без зависимостей
+│   ├── settings-store.ts      #   plugin settings validation and defaults
+│   ├── ai-pass-prompts.ts     #   AI pass prompts and their limits
+│   ├── i18n/                  #   interface dictionaries (8 languages) — no dependencies
 │   │
-│   ├── vocabulary.ts          # ЧИСТАЯ ЛОГИКА (без ввода-вывода)
-│   ├── term-repair.ts         #   починка терминов по словарю
-│   ├── cleanup.ts             #   детерминированная очистка текста
-│   ├── cleanup-rules.ts       #   правила очистки
-│   ├── ai-pass-guard.ts       #   защита от искажений ИИ-прохода
-│   ├── key-resolution.ts      #   выбор ключа провайдера
-│   ├── providers.ts           #   справочник провайдеров для UI
-│   ├── ai-service-compat.ts   #   регистрация ИИ-сервиса для разных версий SDK
+│   ├── vocabulary.ts          # PURE LOGIC (no I/O)
+│   ├── term-repair.ts         #   vocabulary-based term repair
+│   ├── cleanup.ts             #   deterministic text cleanup
+│   ├── cleanup-rules.ts       #   cleanup rules
+│   ├── ai-pass-guard.ts       #   guard against AI pass distortions
+│   ├── key-resolution.ts      #   provider key selection
+│   ├── providers.ts           #   provider catalogue for the UI
+│   ├── ai-service-compat.ts   #   AI service registration across SDK versions
 │   │
-│   ├── pipeline.ts            # СЕРВИСЫ (сеть, общие для сервера и машины): оркестрация распознавания и постобработки
-│   ├── cloud.ts               #   HTTP-вызовы OpenAI-совместимых API и Google Gemini
-│   ├── ai-pass.ts             #   HTTP-вызов ИИ-прохода
+│   ├── pipeline.ts            # SERVICES (network, shared by server and machine): recognition and post-processing orchestration
+│   ├── cloud.ts               #   HTTP calls to OpenAI-compatible APIs and Google Gemini
+│   ├── ai-pass.ts             #   HTTP call for the AI pass
 │   │
-│   ├── paths.ts               # ИНФРАСТРУКТУРА МАШИНЫ (node:fs, процессы) — только для host.ts
-│   ├── secret-store.ts        #   secrets.json с правами 0600
-│   ├── daemon.ts              #   запуск, ping и остановка Python-демона
-│   ├── setup.ts               #   Python-окружения движков, поиск python и ffmpeg
-│   ├── download.ts            #   загрузка моделей
-│   ├── model-store.ts         #   модели на диске
-│   ├── embedded-assets.generated.ts  # встроенные Python-файлы (генерируется npm run embed)
+│   ├── paths.ts               # MACHINE INFRASTRUCTURE (node:fs, processes) — host.ts only
+│   ├── secret-store.ts        #   secrets.json with mode 0600
+│   ├── daemon.ts              #   start, ping and stop the Python daemon
+│   ├── setup.ts               #   engine Python environments, locating python and ffmpeg
+│   ├── download.ts            #   model download
+│   ├── model-store.ts         #   models on disk
+│   ├── embedded-assets.generated.ts  # embedded Python files (generated by npm run embed)
 │   │
-│   └── frontend/              # БРАУЗЕР — только для app.tsx
+│   └── frontend/              # BROWSER — app.tsx only
 │       ├── recorder-lifecycle.ts, voice-interceptor.ts, hotkey.ts
-│       ├── global-voice-session.ts   # единственная сессия записи на странице
+│       ├── global-voice-session.ts   # the single recording session on the page
 │       ├── composer-insert.ts, composer-delivery.ts
 │       ├── manual-improvement.ts, improvement-actions.tsx
 │       └── dictation-behavior.ts, dictation-settings.ts, words.ts
-├── components/ui/, lib/, hooks/      # shadcn-компоненты и утилиты UI (алиас @/*)
-├── python/                    # локальные движки: voiced.py (демон), engines.py, download.py
-├── scripts/embed-assets.mjs   # встраивание python/ в src/embedded-assets.generated.ts
-├── skills/voice-input/        # навык плагина для агентов BB
-├── tests/                     # node:test: *.test.ts — модульные, *.integration.* — по сборке dist/
-└── docs/                      # документация проекта
+├── components/ui/, lib/, hooks/      # shadcn components and UI utilities (@/* alias)
+├── python/                    # local engines: voiced.py (daemon), engines.py, download.py
+├── scripts/embed-assets.mjs   # embeds python/ into src/embedded-assets.generated.ts
+├── skills/voice-input/        # the plugin skill for BB agents
+├── tests/                     # node:test: *.test.ts — unit, *.integration.* — against the dist/ build
+└── docs/                      # project documentation
 ```
 
-## Правила зависимостей
+## Dependency Rules
 
 ```mermaid
 flowchart TD
-  subgraph entries["Точки входа"]
+  subgraph entries["Entry points"]
     server["server.ts"]
     host["host.ts"]
     app["app.tsx"]
   end
   frontend["src/frontend/"]
-  services["Сервисы: pipeline, cloud, ai-pass"]
-  infra["Инфраструктура машины: paths, secret-store, daemon, setup, download, model-store"]
-  pure["Чистая логика: vocabulary, term-repair, cleanup, ai-pass-guard, key-resolution"]
-  contracts["Контракты: contract, host-contract, settings-store, ai-pass-prompts, i18n"]
+  services["Services: pipeline, cloud, ai-pass"]
+  infra["Machine infrastructure: paths, secret-store, daemon, setup, download, model-store"]
+  pure["Pure logic: vocabulary, term-repair, cleanup, ai-pass-guard, key-resolution"]
+  contracts["Contracts: contract, host-contract, settings-store, ai-pass-prompts, i18n"]
 
   server --> services
   host --> services
@@ -100,99 +100,99 @@ flowchart TD
   pure --> contracts
 ```
 
-- ✅ Точки входа импортируют модули из `src/`; связь между средами — только через RPC (`host.call`, `rpcContract`, `managementContract`).
-- ✅ `server.ts` и `host.ts` используют общий `src/pipeline.ts`, а не копируют логику распознавания друг у друга.
-- ✅ `app.tsx` может импортировать из `server.ts` **только тип** (`import type { rpcContract } from "./server"`).
-- ✅ Чистая логика зависит только от контрактов и других чистых модулей; поэтому её проверяют модульные тесты без сети и файлов.
-- ❌ Модули `src/` не импортируют точки входа `server.ts`, `host.ts`, `app.tsx`.
-- ❌ `src/frontend/` не импортирует `node:*` и инфраструктуру машины (`paths`, `secret-store`, `daemon`, `setup`).
-- ❌ `server.ts` не импортирует инфраструктуру машины: файлы и демоны машины доступны серверу только через `host.call(...)`.
-- ❌ Чистая логика не делает сетевых вызовов и не читает файлы; сеть живёт в `cloud.ts`, `ai-pass.ts`, `pipeline.ts`.
-- ❌ `src/i18n/` ни от чего в проекте не зависит, чтобы словари были доступны любой среде.
+- ✅ Entry points import modules from `src/`; runtimes communicate only through RPC (`host.call`, `rpcContract`, `managementContract`).
+- ✅ `server.ts` and `host.ts` use the shared `src/pipeline.ts` instead of copying recognition logic from each other.
+- ✅ `app.tsx` may import **only a type** from `server.ts` (`import type { rpcContract } from "./server"`).
+- ✅ Pure logic depends only on contracts and other pure modules, so it is covered by unit tests without network or files.
+- ❌ Modules in `src/` do not import the entry points `server.ts`, `host.ts`, `app.tsx`.
+- ❌ `src/frontend/` does not import `node:*` or machine infrastructure (`paths`, `secret-store`, `daemon`, `setup`).
+- ❌ `server.ts` does not import machine infrastructure: the machine's files and daemons are reachable from the server only through `host.call(...)`.
+- ❌ Pure logic makes no network calls and reads no files; the network lives in `cloud.ts`, `ai-pass.ts`, `pipeline.ts`.
+- ❌ `src/i18n/` depends on nothing in the project, so the dictionaries are available to every runtime.
 
-## Взаимодействие слоёв и сред
+## Layer and Runtime Communication
 
-- **Браузер → сервер:** RPC страницы плагина по `rpcContract` из `server.ts` (`transcribeAudio`, настройки, управление движком).
-- **Сервер → машина:** `host.call(method, input, { hostId, timeoutMs })` по `managementContract`. Таймаут задаётся для каждой операции отдельно.
-- **Конфиг:** сервер хранит настройки в KV плагина и рассылает их машинам через `applyConfig` без значений ключей. Ключи доставляются отдельно через `setSecret`.
-- **Машина → локальный движок:** JSON-строки по Unix-сокету (`src/daemon.ts` ↔ `python/voiced.py`).
-- **Облако на сервере:** при ключе из Env Catalog сервер сам вызывает `transcribeCloud` и постобработку из `src/pipeline.ts` (`transcribeOnServer`) и не обращается к машине.
-- **Ответы распознавания и улучшения текста:** `transcribeDirect` и `improveText` возвращают размеченное объединение `{ ok: true, ... } | { ok: false, error }`, а не выбрасывают исключение.
+- **Browser → server:** plugin page RPC via `rpcContract` from `server.ts` (`transcribeAudio`, settings, engine management).
+- **Server → machine:** `host.call(method, input, { hostId, timeoutMs })` via `managementContract`. The timeout is set per operation.
+- **Config:** the server keeps settings in the plugin KV store and pushes them to machines through `applyConfig` without key values. Keys are delivered separately through `setSecret`.
+- **Machine → local engine:** JSON lines over a Unix socket (`src/daemon.ts` ↔ `python/voiced.py`).
+- **Cloud on the server:** when the key comes from Env Catalog, the server calls `transcribeCloud` and the post-processing from `src/pipeline.ts` itself (`transcribeOnServer`) and does not contact the machine.
+- **Recognition and text improvement responses:** `transcribeDirect` and `improveText` return a discriminated union `{ ok: true, ... } | { ok: false, error }` instead of throwing.
 
-## Ключевые принципы
+## Key Principles
 
-1. **Граница среды выполнения важнее границы функции.** Перед правкой определите, где выполняется код: на сервере, на машине или в браузере. От этого зависят доступные API и место файла.
-2. **Контракт сначала.** Новый RPC-метод или поле конфига начинается с Zod-схемы в `src/contract.ts` (или `rpcContract` в `server.ts`), затем обработчик, затем вызов.
-3. **Секреты не путешествуют.** Значения ключей не попадают в рассылаемый конфиг, в ответы RPC настроек и в логи; наружу отдаются только флаги «ключ задан».
-4. **Чистое ядро обработки текста.** Починка терминов, очистка и защита ИИ-прохода — чистые функции; сеть и файлы подключаются слоем выше.
-5. **Один источник истины для общей логики.** Всё, что нужно и серверу, и машине, живёт в `src/pipeline.ts`.
-6. **Python — встроенный ресурс.** Код из `python/` попадает на машину только через `npm run embed`; машина сама раскладывает файлы перед запуском демона.
+1. **The runtime boundary matters more than the function boundary.** Before editing, determine where the code runs: on the server, on the machine or in the browser. That decides which APIs are available and where the file belongs.
+2. **Contract first.** A new RPC method or config field starts with a Zod schema in `src/contract.ts` (or `rpcContract` in `server.ts`), then the handler, then the call.
+3. **Secrets do not travel.** Key values never enter the pushed config, settings RPC responses or logs; only "key is set" flags are exposed.
+4. **Pure text-processing core.** Term repair, cleanup and the AI pass guard are pure functions; network and files are added one layer up.
+5. **One source of truth for shared logic.** Everything both the server and the machine need lives in `src/pipeline.ts`.
+6. **Python is an embedded asset.** Code from `python/` reaches the machine only through `npm run embed`; the machine lays out the files itself before starting the daemon.
 
-## Организация кода
+## Code Organization Note
 
-- **Новые функции:** следуют слоям и правилам зависимостей из этого документа.
-- **Существующий код:** документирован как есть. Крупные точки входа (`server.ts` ~1000 строк, `app.tsx` ~1100 строк) не нужно дробить попутно; выносите код в `src/` только когда он нужен в другом месте или его надо проверить тестом.
-- **Совместимость:** если новому коду нужен существующий, используйте его экспортированные функции и контракты, а не перестраивайте модуль ради структуры.
+- **New features:** follow the layers and dependency rules in this document.
+- **Existing code:** documented as is. Large entry points (`server.ts` ~1000 lines, `app.tsx` ~1100 lines) need not be split along the way; move code into `src/` only when it is needed elsewhere or has to be covered by a test.
+- **Interoperability:** when new code needs existing code, use its exported functions and contracts rather than restructuring the module for the sake of structure.
 
-## Примеры кода
+## Code Examples
 
-### Новый метод машины: контракт → обработчик → вызов с сервера
+### New machine method: contract → handler → server call
 
 ```typescript
-// src/contract.ts — сначала контракт
+// src/contract.ts — the contract comes first
 export const managementContract = defineRpcContract({
-  // ...существующие методы
+  // ...existing methods
   clearHistory: {
     input: z.object({}).strict(),
     output: z.object({ removed: z.number().int() }).strict(),
   },
 });
 
-// host.ts — обработчик на машине: только здесь доступны файлы машины
+// host.ts — the handler on the machine: only here are the machine's files available
 clearHistory: async (_input, context) => {
   const paths = hostPaths(context.experimental_paths.dataDir);
   return { removed: await removeHistory(paths) };
 },
 
-// server.ts — сервер не трогает файлы машины, а вызывает метод по RPC
+// server.ts — the server does not touch the machine's files, it calls the method over RPC
 const { removed } = await host.call("clearHistory", {}, { hostId, timeoutMs: 15_000 });
 ```
 
-### Чистая логика отдельно от сети
+### Pure logic kept apart from the network
 
 ```typescript
-// src/term-repair.ts — чистая функция: без fetch, fs и словарей интерфейса
+// src/term-repair.ts — a pure function: no fetch, fs or interface dictionaries
 export function repairTerms(text: string, terms: string[]): string {
-  // ...сравнение по согласному костяку, непохожее не трогается
+  // ...consonant-skeleton matching, dissimilar words are left alone
 }
 
-// src/pipeline.ts — сервис собирает чистые шаги и сетевой ИИ-проход (сокращённо)
+// src/pipeline.ts — the service combines pure steps and the networked AI pass (abridged)
 const entries = parseVocabulary(config.vocabulary);
 let text = rawText;
 if (config.vocabularyRepair && entries.length > 0) {
   text = repairTerms(text, entries);
 }
 text = cleanupText(text, { fillers: config.cleanupFillers, quotes: config.cleanupQuotes, language: config.language });
-if (config.aiPass.enabled /* ...и остальные условия */) {
+if (config.aiPass.enabled /* ...and the other conditions */) {
   const corrected = await runAiPass(text, { /* baseUrl, model, apiKey, timeoutMs: AI_PASS_TIMEOUT_MS, ... */ });
   text = guardAiPass(text, corrected, entries);
 }
 
-// tests/term-repair.test.ts — чистую логику проверяют без сети и файлов
+// tests/term-repair.test.ts — pure logic is tested without network or files
 test("костяк держится на живых искажениях DeepSeek", () => {
   assert.equal(skeleton("DeepSeek"), "dpsk");
 });
 ```
 
 > [!NOTE]
-> Первый пример условный: методов `clearHistory` и `removeHistory` в коде нет, он показывает только порядок «контракт → обработчик → вызов». Второй пример сокращён из `src/pipeline.ts` и `tests/term-repair.test.ts`.
+> The first example is illustrative: the code has no `clearHistory` or `removeHistory` methods; it only shows the "contract → handler → call" order. The second example is abridged from `src/pipeline.ts` and `tests/term-repair.test.ts`.
 
-## Антипаттерны
+## Anti-Patterns
 
-- ❌ **Импорт инфраструктуры машины в `server.ts` или `src/frontend/`.** Сервер и браузер работают на другой машине, и такой код либо упадёт, либо прочитает чужие файлы.
-- ❌ **Дублирование облачного распознавания в `server.ts` и `host.ts`.** Общая логика живёт в `src/pipeline.ts`.
-- ❌ **Значение ключа в ответе RPC, в `applyConfig` или в `bb.log`.**
-- ❌ **Новый пользовательский текст строкой в коде** вместо записи во все 8 словарей `src/i18n/`.
-- ❌ **Правка `src/embedded-assets.generated.ts` руками** вместо `npm run embed`.
-- ❌ **Сетевой вызов без таймаута.** Каждая операция получает свой `timeoutMs` или `AbortController`.
-- ❌ **Исключение из `transcribeDirect` или `improveText`** вместо ответа `{ ok: false, error }`: браузер ждёт результат, а не обрыв RPC.
+- ❌ **Importing machine infrastructure into `server.ts` or `src/frontend/`.** The server and the browser run on a different machine, so such code either crashes or reads someone else's files.
+- ❌ **Duplicating cloud recognition in `server.ts` and `host.ts`.** Shared logic lives in `src/pipeline.ts`.
+- ❌ **A key value in an RPC response, in `applyConfig` or in `bb.log`.**
+- ❌ **New user-facing text as a string literal in code** instead of an entry in all 8 `src/i18n/` dictionaries.
+- ❌ **Editing `src/embedded-assets.generated.ts` by hand** instead of running `npm run embed`.
+- ❌ **A network call without a timeout.** Every operation gets its own `timeoutMs` or `AbortController`.
+- ❌ **Throwing from `transcribeDirect` or `improveText`** instead of returning `{ ok: false, error }`: the browser expects a result, not a broken RPC.

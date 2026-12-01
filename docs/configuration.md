@@ -1,129 +1,129 @@
-[← Диктовка и обработка текста](usage.md) · [Back to README](../README.md) · [Команды CLI →](cli.md)
+[← Dictation and Text Processing](usage.md) · [Back to README](../README.md) · [CLI Commands →](cli.md)
 
-# Настройки
+# Configuration
 
-Все настройки меняются на странице плагина **Voice Input** в BB или командой `bb voice-input config <ключ> <значение>`. Страница доступна на восьми языках.
+All settings are changed on the **Voice Input** plugin page in BB or with `bb voice-input config <key> <value>`. The page is available in eight languages.
 
-## Движки распознавания
+## Recognition Engines
 
-| Движок | Где работает | Что нужно |
-|--------|--------------|-----------|
-| `whisper` (по умолчанию) | локально, `mlx-whisper` | macOS на Apple Silicon, Python 3, `ffmpeg` |
-| `gigaam` | локально, GigaAM v3 (PyTorch) | Python 3, `ffmpeg`; модель рассчитана на русскую речь |
-| `groq` | облако, OpenAI-совместимый API | ключ Groq |
-| `openai` | облако | ключ OpenAI |
-| `google` | облако, Gemini API | ключ Google |
+| Engine | Where it runs | Requirements |
+|--------|---------------|--------------|
+| `whisper` (default) | locally, `mlx-whisper` | macOS on Apple Silicon, Python 3, `ffmpeg` |
+| `gigaam` | locally, GigaAM v3 (PyTorch) | Python 3, `ffmpeg`; the model is built for Russian speech |
+| `groq` | cloud, OpenAI-compatible API | Groq key |
+| `openai` | cloud | OpenAI key |
+| `google` | cloud, Gemini API | Google key |
 
-Локальные движки не отправляют звук за пределы машины. Движки, которые машина не может запустить, на странице плагина показаны неактивными с объяснением причины: например, сервер на Linux предлагает только облачные.
+Local engines do not send audio outside the machine. Engines the machine cannot run are greyed out on the plugin page with the reason: for example, a Linux server offers only the cloud ones.
 
-Модели Whisper на выбор: `large-v3 4-bit` (по умолчанию, быстрее), `large-v3` (полная точность), `turbo`.
+Whisper models to choose from: `large-v3 4-bit` (default, faster), `large-v3` (full accuracy), `turbo`.
 
-## Машина распознавания
+## Recognition Machine
 
-Настройка `machine` задаёт, где идёт распознавание. Пустое значение (по умолчанию) означает автоматический выбор среди подключённых машин:
+The `machine` setting defines where recognition runs. An empty value (the default) means automatic selection among the connected machines:
 
-1. машина с тем же именем хоста, что и сервер BB;
-2. иначе первая машина на macOS;
-3. иначе первая подключённая машина.
+1. the machine with the same host name as the BB server;
+2. otherwise the first macOS machine;
+3. otherwise the first connected machine.
 
-Команды CLI принимают `--machine <имя>`, иначе используют сохранённое значение `machine`.
+CLI commands accept `--machine <name>`; otherwise they use the saved `machine` value.
 
-## Язык интерфейса
+## Interface Language
 
-Настройки, кнопки записи, уведомления и сообщения об ошибках плагина переведены на английский, русский, португальский, испанский, немецкий, французский, китайский и японский.
+Settings, recording controls, notifications and plugin error messages are translated into English, Russian, Portuguese, Spanish, German, French, Chinese and Japanese.
 
-- Новые установки следуют языку интерфейса BB (`uiLanguage: auto`, на странице — **Same as BB**). Можно выбрать язык явно; уже сделанный выбор сохраняется.
-- Региональные коды вроде `pt-BR` и `ru-RU` используют перевод основного языка, неподдерживаемые языки — английский.
-- Язык интерфейса передаётся вместе с запросом на распознавание и не меняет сохранённый конфиг.
-- Язык речи (`language`) — отдельная настройка.
-- Технические сообщения сторонних сервисов могут остаться на языке оригинала.
+- New installations follow the BB interface language (`uiLanguage: auto`, **Same as BB** on the page). You can choose a language explicitly; an existing choice is preserved.
+- Regional codes such as `pt-BR` and `ru-RU` use the translation of the base language; unsupported languages use English.
+- The interface language travels with the recognition request and does not change the saved config.
+- The speech language (`language`) is a separate setting.
+- Technical messages from third-party services may stay in their original language.
 
-## Ключи облачных провайдеров
+## Cloud Provider Keys
 
-| Источник ключа | Где хранится | Где идёт облачное распознавание |
-|----------------|--------------|---------------------------------|
-| Env Catalog (выбор из списка на странице плагина) | на сервере BB в Env Catalog; копия доставляется на машину | **на сервере BB** — машина не нужна |
-| Ключ, введённый в настройках | `secrets.json` на машине, права `0600` | на машине распознавания |
-| Переменная окружения машины (`*KeyEnv`) | окружение процесса на машине | на машине распознавания |
+| Key source | Where it is stored | Where cloud recognition runs |
+|------------|--------------------|------------------------------|
+| Env Catalog (pick from the list on the plugin page) | on the BB server in Env Catalog; a copy is delivered to the machine | **on the BB server** — no machine needed |
+| Key typed into the settings | `secrets.json` on the machine, mode `0600` | on the recognition machine |
+| Machine environment variable (`*KeyEnv`) | the process environment on the machine | on the recognition machine |
 
-Правила выбора ключа:
+Key selection rules:
 
-- Если для движка указана переменная окружения (`openaiKeyEnv`, `groqKeyEnv`, `googleKeyEnv`, `aiPassKeyEnv`), машина берёт ключ **только из неё**.
-- Страница плагина предлагает лишь имена переменных, которые оканчиваются на `KEY`, `TOKEN`, `SECRET` или `API`; их значения наружу не отдаются.
-- Один ключ годится и для движка, и для ИИ-прохода, если у них совпадает адрес API. Вводить его дважды не нужно.
-- Значения ключей никогда не возвращаются на страницу: она видит только признак «ключ задан».
+- If an environment variable is set for the engine (`openaiKeyEnv`, `groqKeyEnv`, `googleKeyEnv`, `aiPassKeyEnv`), the machine takes the key **only from it**.
+- The plugin page offers only variable names ending in `KEY`, `TOKEN`, `SECRET` or `API`; their values are never exposed.
+- One key serves both the engine and the AI pass when their API address is the same. There is no need to enter it twice.
+- Key values are never returned to the page: it sees only a "key is set" flag.
 
-## Все настройки
+## All Settings
 
-### Распознавание и словарь
+### Recognition and Vocabulary
 
-| Ключ | По умолчанию | Описание |
-|------|--------------|----------|
-| `engine` | `whisper` | движок распознавания |
-| `machine` | `""` | машина распознавания; пусто — автоматический выбор |
-| `whisperModel` | `large-v3 4-bit` | модель Whisper |
-| `language` | `auto` | язык речи: `auto`, `ru`, `en`, `de`, `fr`, `es`, `pt`, `it` |
-| `uiLanguage` | `auto` | язык интерфейса: `auto` (как в BB) или `en`, `ru`, `pt`, `es`, `de`, `fr`, `zh`, `ja` |
-| `vocabulary` | `""` | словарь терминов |
-| `vocabularyPrompt` | `true` | передавать словарь движку как подсказку |
-| `vocabularyRepair` | `true` | чинить искажённые термины по словарю |
-| `cleanupFillers` | `true` | удалять слова-паразиты |
-| `cleanupQuotes` | `true` | исправлять кавычки и пробелы |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `engine` | `whisper` | recognition engine |
+| `machine` | `""` | recognition machine; empty means automatic selection |
+| `whisperModel` | `large-v3 4-bit` | Whisper model |
+| `language` | `auto` | speech language: `auto`, `ru`, `en`, `de`, `fr`, `es`, `pt`, `it` |
+| `uiLanguage` | `auto` | interface language: `auto` (same as BB) or `en`, `ru`, `pt`, `es`, `de`, `fr`, `zh`, `ja` |
+| `vocabulary` | `""` | term vocabulary |
+| `vocabularyPrompt` | `true` | pass the vocabulary to the engine as a hint |
+| `vocabularyRepair` | `true` | repair garbled terms using the vocabulary |
+| `cleanupFillers` | `true` | remove filler words |
+| `cleanupQuotes` | `true` | fix quotes and spacing |
 
-### Облачные провайдеры
+### Cloud Providers
 
-| Ключ | По умолчанию |
-|------|--------------|
+| Key | Default |
+|-----|---------|
 | `openaiBaseUrl` / `openaiModel` | `https://api.openai.com/v1` / `gpt-4o-transcribe` |
 | `groqBaseUrl` / `groqModel` | `https://api.groq.com/openai/v1` / `whisper-large-v3-turbo` |
 | `googleBaseUrl` / `googleModel` | `https://generativelanguage.googleapis.com` / `gemini-3.5-transcribe` |
-| `openaiKeyEnv`, `groqKeyEnv`, `googleKeyEnv` | `""` — имя переменной окружения машины с ключом |
-| `openaiKeyCatalog`, `groqKeyCatalog`, `googleKeyCatalog` | `""` — имя записи в Env Catalog |
+| `openaiKeyEnv`, `groqKeyEnv`, `googleKeyEnv` | `""` — name of the machine environment variable holding the key |
+| `openaiKeyCatalog`, `groqKeyCatalog`, `googleKeyCatalog` | `""` — name of the Env Catalog entry |
 
-### ИИ-проход
+### AI Pass
 
-| Ключ | По умолчанию | Описание |
-|------|--------------|----------|
-| `aiPassEnabled` | `false` | включить ИИ-проход |
-| `aiPassTrigger` | `automatic` | `automatic` или `manual` (кнопка Improve) |
-| `aiPassMode` | `terms` | `terms` или `intent` |
-| `aiPassPrompt` | `""` | своя инструкция для `intent`, до 8000 символов |
-| `aiPassBaseUrl` | `https://api.openai.com/v1` | OpenAI-совместимый адрес API |
-| `aiPassModel` | `""` | модель; пока она пуста, ИИ-проход не работает |
-| `aiPassKeyEnv`, `aiPassKeyCatalog` | `""` | источник ключа, как у провайдеров |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `aiPassEnabled` | `false` | enable the AI pass |
+| `aiPassTrigger` | `automatic` | `automatic` or `manual` (Improve button) |
+| `aiPassMode` | `terms` | `terms` or `intent` |
+| `aiPassPrompt` | `""` | custom instruction for `intent`, up to 8000 characters |
+| `aiPassBaseUrl` | `https://api.openai.com/v1` | OpenAI-compatible API address |
+| `aiPassModel` | `""` | model; while it is empty, the AI pass does not run |
+| `aiPassKeyEnv`, `aiPassKeyCatalog` | `""` | key source, same as for providers |
 
-### Диктовка и записи
+### Dictation and Recordings
 
-| Ключ | По умолчанию | Описание |
-|------|--------------|----------|
-| `hotkeyEnabled`, `hotkeyCode` | `true`, `AltRight` | горячая клавиша на macOS и других системах |
-| `hotkeyAlt`, `hotkeyCtrl`, `hotkeyShift`, `hotkeyMeta` | `false` | обязательные модификаторы |
-| `hotkeyWinEnabled`, `hotkeyWinCode` | `true`, `ControlRight` | горячая клавиша на Windows |
-| `hotkeyWinAlt`, `hotkeyWinCtrl`, `hotkeyWinShift`, `hotkeyWinMeta` | `false` | модификаторы для Windows |
-| `silenceStopSeconds` | `0` | остановка по тишине, 0–10 с; `0` — выключено |
-| `autoSend` | `false` | автоотправка после вставки |
-| `saveRecordings` | `true` | сохранять исходные записи на машине |
-| `keepDays` | `14` | сколько дней хранить записи, 0–3650; `0` — не удалять |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `hotkeyEnabled`, `hotkeyCode` | `true`, `AltRight` | hotkey on macOS and other systems |
+| `hotkeyAlt`, `hotkeyCtrl`, `hotkeyShift`, `hotkeyMeta` | `false` | required modifiers |
+| `hotkeyWinEnabled`, `hotkeyWinCode` | `true`, `ControlRight` | hotkey on Windows |
+| `hotkeyWinAlt`, `hotkeyWinCtrl`, `hotkeyWinShift`, `hotkeyWinMeta` | `false` | modifiers on Windows |
+| `silenceStopSeconds` | `0` | stop on silence, 0–10 s; `0` means off |
+| `autoSend` | `false` | auto-send after insertion |
+| `saveRecordings` | `true` | keep the original recordings on the machine |
+| `keepDays` | `14` | how many days to keep recordings, 0–3650; `0` means never delete |
 
-Изменение настроек проверяется целиком: если хотя бы одно поле в изменении неверно, не сохраняется ни одно. После сохранения сервер рассылает конфиг подключённым машинам без значений ключей.
+A settings change is validated as a whole: if even one field in the change is invalid, none of them is saved. After saving, the server pushes the config to the connected machines without key values.
 
-## Где хранятся данные
+## Where Data Is Stored
 
-| Данные | Где |
-|--------|-----|
-| Настройки | KV-хранилище плагина на сервере BB |
-| Последний применённый конфиг | `config.json` в папке данных плагина на машине |
-| Ключи | `secrets.json` там же, права `0600` |
-| Записи | `recordings/` там же; удаляются по `keepDays` после успешного распознавания |
-| История расшифровок | `history.jsonl` там же; не очищается вместе с записями |
-| Окружения движков и демоны | `venv-<движок>/`, `voiced-<движок>.sock`, `voiced-<движок>.log` там же |
-| Модели Whisper | `~/.cache/huggingface/hub/` пользователя машины |
-| Модели GigaAM | `~/.cache/gigaam/` пользователя машины |
+| Data | Location |
+|------|----------|
+| Settings | the plugin KV store on the BB server |
+| Last applied config | `config.json` in the plugin data folder on the machine |
+| Keys | `secrets.json` in the same folder, mode `0600` |
+| Recordings | `recordings/` in the same folder; deleted according to `keepDays` after a successful recognition |
+| Transcript history | `history.jsonl` in the same folder; not cleared together with recordings |
+| Engine environments and daemons | `venv-<engine>/`, `voiced-<engine>.sock`, `voiced-<engine>.log` in the same folder |
+| Whisper models | `~/.cache/huggingface/hub/` of the machine user |
+| GigaAM models | `~/.cache/gigaam/` of the machine user |
 
-Облачные распознавания на сервере BB (с ключом из Env Catalog) не ведут историю и не сохраняют записи.
+Cloud recognitions on the BB server (with a key from Env Catalog) keep no history and save no recordings.
 
 ## See Also
 
-- [Диктовка и обработка текста](usage.md) — как настройки влияют на диктовку
-- [Команды CLI](cli.md) — `bb voice-input config` и другие команды
-- [Устройство плагина](architecture.md) — почему настройки и ключи хранятся в разных местах
+- [Dictation and Text Processing](usage.md) — how the settings affect dictation
+- [CLI Commands](cli.md) — `bb voice-input config` and other commands
+- [Architecture](architecture.md) — why settings and keys are stored in different places

@@ -1,90 +1,90 @@
 # AGENTS.md
 
-> Карта проекта для ИИ-агентов. Обновляйте её при заметных изменениях структуры; таблицу «Документация» ведёт `/aif-docs`. Блоки `bb-project-folders` и `gitnexus` в конце файла перезаписываются BB и GitNexus — не правьте их вручную.
+> Project map for AI agents. Update it when the structure changes significantly; the Documentation table is maintained by `/aif-docs`. The `bb-project-folders` and `gitnexus` blocks at the end of the file are rewritten by BB and GitNexus — do not edit them by hand.
 
-## Обзор проекта
+## Project Overview
 
-BB-плагин голосового ввода: браузер записывает речь, локальные Whisper/GigaAM или облачные Groq/OpenAI/Google превращают её в текст, плагин чистит его и вставляет в черновик чата BB. Подробнее — в `.ai-factory/DESCRIPTION.md`.
+A BB voice input plugin: the browser records speech, local Whisper/GigaAM or cloud Groq/OpenAI/Google turn it into text, and the plugin cleans it up and inserts it into the BB chat draft. More in `.ai-factory/DESCRIPTION.md`.
 
-## Технологический стек
+## Tech Stack
 
-- **Язык программирования:** TypeScript (strict, ES-модули); Python 3 для локальных движков
-- **Фреймворк:** BB Plugin SDK `0.6.104` (BB `>=0.48.1`), React 19 для интерфейса
-- **База данных:** нет — KV-хранилище плагина BB и файлы JSON/JSONL на машине распознавания
-- **ORM:** нет; валидация данных — Zod 4
+- **Programming language:** TypeScript (strict, ES modules); Python 3 for local engines
+- **Framework:** BB Plugin SDK `0.6.104` (BB `>=0.48.1`), React 19 for the interface
+- **Database:** none — the BB plugin KV store and JSON/JSONL files on the recognition machine
+- **ORM:** none; data validation with Zod 4
 
-## Структура проекта
+## Project Structure
 
 ```
 bb-plugin-voice-input/
-├── server.ts             # сервер BB: RPC настроек, ИИ-сервис local-voice, CLI voice-input
-├── host.ts               # машина распознавания: движки, ключи, транскрипция, история
-├── app.tsx               # браузер: страница настроек, действия композера
-├── src/                  # общий код: контракты, обработка текста, облако, инфраструктура машины
-│   ├── frontend/         # браузерная запись, горячие клавиши, вставка в композер
-│   └── i18n/             # словари интерфейса (8 языков)
-├── components/ui/        # shadcn-компоненты интерфейса
-├── lib/, hooks/          # утилиты и хуки интерфейса
-├── python/               # демон и движки распознавания (встраиваются при сборке)
-├── scripts/              # embed-assets.mjs — встраивание python/ в TypeScript
-├── skills/voice-input/   # навык плагина для агентов BB
-├── tests/                # node:test — модульные и интеграционные тесты
-├── docs/                 # документация проекта (на русском)
-├── screenshots/          # снимки экрана для README
-├── .ai-factory/          # контекст AI Factory: описание, архитектура, правила, конфиг
-└── dist/                 # сборка BB (не в git)
+├── server.ts             # BB server: settings RPC, local-voice AI service, voice-input CLI
+├── host.ts               # recognition machine: engines, keys, transcription, history
+├── app.tsx               # browser: settings page, composer actions
+├── src/                  # shared code: contracts, text processing, cloud, machine infrastructure
+│   ├── frontend/         # browser recording, hotkeys, composer insertion
+│   └── i18n/             # interface dictionaries (8 languages)
+├── components/ui/        # shadcn interface components
+├── lib/, hooks/          # interface utilities and hooks
+├── python/               # recognition daemon and engines (embedded at build time)
+├── scripts/              # embed-assets.mjs — embeds python/ into TypeScript
+├── skills/voice-input/   # the plugin skill for BB agents
+├── tests/                # node:test — unit and integration tests
+├── docs/                 # project documentation
+├── screenshots/          # screenshots for the README
+├── .ai-factory/          # AI Factory context: description, architecture, rules, config
+└── dist/                 # BB build (not in git)
 ```
 
-## Ключевые точки входа
+## Key Entry Points
 
-| Файл | Назначение |
-|------|------------|
-| `package.json` | манифест плагина (`bb.server`, `bb.host`, `bb.app`, `bb.skills`) и npm-скрипты |
-| `server.ts` | точка входа сервера BB |
-| `host.ts` | точка входа машины распознавания |
-| `app.tsx` | точка входа браузерного приложения плагина |
-| `src/contract.ts` | Zod-схема конфига и RPC-контракт машины |
-| `src/settings-store.ts` | настройки плагина и значения по умолчанию |
-| `src/pipeline.ts` | общий конвейер облачного распознавания и обработки текста |
-| `python/voiced.py` | демон локального распознавания на Unix-сокете |
+| File | Purpose |
+|------|---------|
+| `package.json` | plugin manifest (`bb.server`, `bb.host`, `bb.app`, `bb.skills`) and npm scripts |
+| `server.ts` | BB server entry point |
+| `host.ts` | recognition machine entry point |
+| `app.tsx` | browser plugin app entry point |
+| `src/contract.ts` | Zod config schema and the machine RPC contract |
+| `src/settings-store.ts` | plugin settings and their defaults |
+| `src/pipeline.ts` | shared cloud recognition and text processing pipeline |
+| `python/voiced.py` | local recognition daemon on a Unix socket |
 
-## Документация
+## Documentation
 
-| Документ | Путь | Описание |
-|----------|------|----------|
-| README | `README.md` | лендинг проекта (на английском) |
-| Быстрый старт | `docs/getting-started.md` | требования, установка, проверка, откат |
-| Диктовка | `docs/usage.md` | горячие клавиши, вставка, словарь, ИИ-проход |
-| Настройки | `docs/configuration.md` | движки, машина, ключи, хранение данных |
-| Команды CLI | `docs/cli.md` | справочник `bb voice-input` |
-| Неполадки | `docs/troubleshooting.md` | частые проблемы и подводные камни |
-| Устройство | `docs/architecture.md` | среды выполнения, путь записи, демон |
-| Справочник API | `docs/api.md` | RPC плагина и машины, ИИ-сервис |
-| Разработка | `docs/development.md` | сборка, тесты, правила изменений |
-| Описание для магазина | `PLUGIN_OVERVIEW.md` | текст карточки плагина в магазине BB |
+| Document | Path | Description |
+|----------|------|-------------|
+| README | `README.md` | project landing page |
+| Getting Started | `docs/getting-started.md` | requirements, installation, verification, rollback |
+| Dictation | `docs/usage.md` | hotkeys, insertion, vocabulary, AI pass |
+| Configuration | `docs/configuration.md` | engines, machine, keys, data storage |
+| CLI Commands | `docs/cli.md` | `bb voice-input` reference |
+| Troubleshooting | `docs/troubleshooting.md` | common problems and sharp edges |
+| Architecture | `docs/architecture.md` | runtimes, recording path, daemon |
+| API Reference | `docs/api.md` | plugin and machine RPC, AI service |
+| Development | `docs/development.md` | build, tests, change rules |
+| Store description | `PLUGIN_OVERVIEW.md` | plugin card text for the BB store |
 
-## Файлы контекста ИИ
+## AI Context Files
 
-| Файл | Назначение |
-|------|------------|
-| `AGENTS.md` | эта карта проекта, правила раздела и GitNexus |
-| `.ai-factory/DESCRIPTION.md` | описание проекта, стек, нефункциональные требования |
-| `.ai-factory/ARCHITECTURE.md` | слои, правила зависимостей, антипаттерны |
-| `.ai-factory/rules/base.md` | соглашения по коду, найденные в проекте |
-| `.ai-factory/config.yaml` | настройки AI Factory: языки, пути, git |
-| `CLAUDE.md` | подключает `AGENTS.md` для Claude Code и содержит блок GitNexus |
-| `skills/voice-input/SKILL.md` | навык плагина, который BB даёт своим агентам |
+| File | Purpose |
+|------|---------|
+| `AGENTS.md` | this project map, section rules and GitNexus |
+| `.ai-factory/DESCRIPTION.md` | project description, stack, non-functional requirements |
+| `.ai-factory/ARCHITECTURE.md` | layers, dependency rules, anti-patterns |
+| `.ai-factory/rules/base.md` | code conventions detected in the project |
+| `.ai-factory/config.yaml` | AI Factory settings: languages, paths, git |
+| `CLAUDE.md` | includes `AGENTS.md` for Claude Code and holds the GitNexus block |
+| `skills/voice-input/SKILL.md` | the plugin skill BB gives to its agents |
 
-## Правила для агентов
+## Agent Rules
 
-- Не объединяйте команды оболочки через `&&`, если каждую нужно проверить отдельно; запускайте их по очереди.
-  - Неправильно: `git checkout main && git pull`
-  - Правильно: сначала `git checkout main`, затем `git pull origin main`
-- Перед правкой определите среду выполнения кода (сервер BB, машина распознавания или браузер) и следуйте `.ai-factory/ARCHITECTURE.md`.
-- После правки `python/` запускайте `npm run embed`; `src/embedded-assets.generated.ts` руками не правьте.
-- Новый текст для пользователя добавляйте во все 8 словарей `src/i18n/`.
-- Значения API-ключей не попадают в ответы RPC, рассылаемый конфиг, журнал, файлы репозитория и документацию.
-- Минимальная проверка изменения: `npm test` и `npm run typecheck`.
+- Do not chain shell commands with `&&` when each needs to be checked separately; run them one at a time.
+  - Wrong: `git checkout main && git pull`
+  - Right: first `git checkout main`, then `git pull origin main`
+- Before editing, determine the runtime of the code (BB server, recognition machine or browser) and follow `.ai-factory/ARCHITECTURE.md`.
+- After editing `python/`, run `npm run embed`; never edit `src/embedded-assets.generated.ts` by hand.
+- Add new user-facing text to all 8 dictionaries in `src/i18n/`.
+- API key values never go into RPC responses, the pushed config, logs, repository files or documentation.
+- Minimum check for a change: `npm test` and `npm run typecheck`.
 
 <!-- bb-project-folders:agents:start -->
 # Section rules

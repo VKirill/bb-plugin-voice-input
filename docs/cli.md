@@ -1,54 +1,54 @@
-[← Настройки](configuration.md) · [Back to README](../README.md) · [Неполадки и подводные камни →](troubleshooting.md)
+[← Configuration](configuration.md) · [Back to README](../README.md) · [Troubleshooting →](troubleshooting.md)
 
-# Команды CLI
+# CLI Commands
 
-Плагин регистрирует группу команд `bb voice-input`. Без подкоманды выполняется `status`.
+The plugin registers the `bb voice-input` command group. Without a subcommand, `status` runs.
 
-## Список команд
+## Command List
 
-| Команда | Что делает |
-|---------|------------|
-| `bb voice-input status [--machine <имя>]` | показывает папку данных, пути к Python и `ffmpeg`, число записей и состояние движков |
-| `bb voice-input setup [whisper\|gigaam] [--reinstall] [--machine <имя>]` | ставит движок на машину (по умолчанию — выбранный в настройках) и рассылает конфиг |
-| `bb voice-input download [whisper\|gigaam] [--machine <имя>]` | заранее скачивает модель движка; в конце показывает объём загрузки, если он известен |
-| `bb voice-input transcribe <путь> [--machine <имя>]` | распознаёт файл, который **уже лежит на машине распознавания** |
-| `bb voice-input history [N] [--machine <имя>]` | выводит последние N расшифровок (1–200) |
-| `bb voice-input config [ключ значение]` | без аргументов показывает настройки, с аргументами меняет одну настройку |
-| `bb voice-input apply-settings` | рассылает текущие настройки всем подключённым машинам |
+| Command | What it does |
+|---------|--------------|
+| `bb voice-input status [--machine <name>]` | shows the data folder, the Python and `ffmpeg` paths, the number of recordings and the engine status |
+| `bb voice-input setup [whisper\|gigaam] [--reinstall] [--machine <name>]` | installs an engine on the machine (by default the one selected in the settings) and pushes the config |
+| `bb voice-input download [whisper\|gigaam] [--machine <name>]` | downloads the engine model in advance; at the end it shows the downloaded size, if known |
+| `bb voice-input transcribe <path> [--machine <name>]` | transcribes a file that **is already on the recognition machine** |
+| `bb voice-input history [N] [--machine <name>]` | prints the last N transcripts (1–200) |
+| `bb voice-input config [key value]` | without arguments shows the settings; with arguments changes one setting |
+| `bb voice-input apply-settings` | pushes the current settings to all connected machines |
 
-## Примеры
+## Examples
 
 ```sh
-# Состояние выбранной машины
+# Status of the selected machine
 bb voice-input status
 
-# Поставить GigaAM на конкретную машину с переустановкой окружения
+# Install GigaAM on a specific machine, recreating the environment
 bb voice-input setup gigaam --reinstall --machine studio-mac
 
-# Переключить движок на Groq
+# Switch the engine to Groq
 bb voice-input config engine groq
 
-# Пять последних расшифровок
+# The last five transcripts
 bb voice-input history 5
 ```
 
-## Поведение
+## Behavior
 
-- `config` работает **без подключённой машины**: настройки хранятся на сервере BB. Неизвестный ключ или значение неподходящего типа завершают команду с кодом 1.
-- Остальные команды, кроме `apply-settings`, сначала выбирают машину: `--machine`, затем сохранённая настройка `machine`, затем автоматический выбор (см. [Настройки](configuration.md#машина-распознавания)).
-- `setup` и `download` возвращают код 0, только если движок готов.
-- Ошибка любой команды выводится в stderr с кодом выхода 1; неизвестная подкоманда — тоже код 1.
+- `config` works **without a connected machine**: settings are stored on the BB server. An unknown key or a value of the wrong type ends the command with exit code 1.
+- All other commands except `apply-settings` first pick a machine: `--machine`, then the saved `machine` setting, then automatic selection (see [Configuration](configuration.md#recognition-machine)).
+- `setup` and `download` return exit code 0 only if the engine is ready.
+- Any command error is printed to stderr with exit code 1; an unknown subcommand also exits with 1.
 
-## Таймауты
+## Timeouts
 
-| Операция | Таймаут |
-|----------|---------|
-| `setup` | 30 минут |
-| `download` | 60 минут |
-| `transcribe` | 10 минут |
+| Operation | Timeout |
+|-----------|---------|
+| `setup` | 30 minutes |
+| `download` | 60 minutes |
+| `transcribe` | 10 minutes |
 
 ## See Also
 
-- [Быстрый старт](getting-started.md) — порядок первой настройки
-- [Настройки](configuration.md) — ключи для `bb voice-input config`
-- [Справочник API](api.md) — RPC-методы, которые вызывают эти команды
+- [Getting Started](getting-started.md) — the order of the first setup
+- [Configuration](configuration.md) — keys for `bb voice-input config`
+- [API Reference](api.md) — the RPC methods behind these commands

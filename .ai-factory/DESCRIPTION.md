@@ -1,5 +1,5 @@
 ---
-title: BB Voice Input — описание проекта
+title: BB Voice Input — Project Description
 updated: 2026-12-01
 version: 0.2.23
 sources:
@@ -13,83 +13,83 @@ sources:
 # BB Voice Input
 
 > [!NOTE]
-> Краткая выжимка о проекте для агентов AI Factory. Документация для людей лежит в `README.md` и `docs/`.
+> A short project summary for AI Factory agents. Human documentation lives in `README.md` and `docs/`.
 
-## Что это
+## What It Is
 
-BB-плагин `bb-plugin-voice-input` (версия 0.2.23, лицензия MIT) добавляет голосовой ввод в чат BB. Браузер записывает речь, выбранная машина распознавания (BB host) превращает её в текст, а плагин вставляет результат в черновик композера.
+The BB plugin `bb-plugin-voice-input` (version 0.2.23, MIT license) adds voice input to BB chat. The browser records speech, the selected recognition machine (BB host) turns it into text, and the plugin inserts the result into the composer draft.
 
-- **Движки распознавания:** локальные Whisper (`mlx-whisper`) и GigaAM v3; облачные Groq, OpenAI и Google Gemini (`src/contract.ts`, `ENGINE_IDS`).
-- **Обработка текста:** подсказка из словаря терминов, детерминированная починка терминов и очистка, необязательный ИИ-проход в режимах `terms` или `intent` (автоматически или по кнопке Improve / Undo).
-- **Интерфейс BB:** ИИ-сервис `local-voice`, страница настроек плагина, действия композера (`Mod+Shift+U`), группа CLI-команд `bb voice-input`.
-- **Языки интерфейса:** 8 словарей (en, ru, pt, es, de, fr, zh, ja); язык речи настраивается отдельно.
-- **Происхождение:** алгоритм починки словаря, промпты ИИ-коррекции и эвристики очистки адаптированы из проекта Voica.
+- **Recognition engines:** local Whisper (`mlx-whisper`) and GigaAM v3; cloud Groq, OpenAI and Google Gemini (`src/contract.ts`, `ENGINE_IDS`).
+- **Text processing:** a hint built from the term vocabulary, deterministic term repair and cleanup, an optional AI pass in `terms` or `intent` mode (automatic or via the Improve / Undo button).
+- **BB integration:** the `local-voice` AI service, the plugin settings page, composer actions (`Mod+Shift+U`), and the `bb voice-input` CLI command group.
+- **Interface languages:** 8 dictionaries (en, ru, pt, es, de, fr, zh, ja); the speech language is a separate setting.
+- **Origin:** the vocabulary repair algorithm, AI correction prompts and cleanup heuristics are adapted from the Voica project.
 
-## Технологический стек
+## Tech Stack
 
-| Слой | Технологии |
+| Layer | Technologies |
 |---|---|
-| Язык | TypeScript (`strict`, ES2022, ES-модули, импорты с расширением `.ts`) |
-| Платформа | BB `>=0.48.1`, `@get-bb/plugin-sdk` `0.6.104` (точная версия в devDependencies) |
-| Валидация и контракты | Zod `^4.6.7`, `defineRpcContract` из Plugin SDK |
-| UI | React 19, Radix (checkbox, dialog, slot), `@hugeicons/react`, shadcn-компоненты в `components/ui/` (стиль new-york), Tailwind-утилиты (`clsx`, `tailwind-merge`, `class-variance-authority`) |
-| Локальные движки | Python 3: демон на Unix-сокете (`python/voiced.py`), движки `python/engines.py`, загрузка моделей `python/download.py`; нужен `ffmpeg` |
-| Облако | OpenAI-совместимые API транскрипции (OpenAI, Groq), Google Gemini API |
-| Тесты | встроенный `node:test` + `node:assert/strict`; UI-тесты через `tsx`, `jsdom`, `@testing-library/react` |
-| Сборка | `scripts/embed-assets.mjs` встраивает Python-файлы в `src/embedded-assets.generated.ts`, затем `bb plugin build` собирает `dist/` |
+| Language | TypeScript (`strict`, ES2022, ES modules, imports with the `.ts` extension) |
+| Platform | BB `>=0.48.1`, `@get-bb/plugin-sdk` `0.6.104` (exact version in devDependencies) |
+| Validation and contracts | Zod `^4.6.7`, `defineRpcContract` from the Plugin SDK |
+| UI | React 19, Radix (checkbox, dialog, slot), `@hugeicons/react`, shadcn components in `components/ui/` (new-york style), Tailwind utilities (`clsx`, `tailwind-merge`, `class-variance-authority`) |
+| Local engines | Python 3: a Unix-socket daemon (`python/voiced.py`), engines in `python/engines.py`, model download in `python/download.py`; requires `ffmpeg` |
+| Cloud | OpenAI-compatible transcription APIs (OpenAI, Groq), Google Gemini API |
+| Tests | built-in `node:test` + `node:assert/strict`; UI tests with `tsx`, `jsdom`, `@testing-library/react` |
+| Build | `scripts/embed-assets.mjs` embeds the Python files into `src/embedded-assets.generated.ts`, then `bb plugin build` builds `dist/` |
 
-База данных у плагина отсутствует. Настройки хранятся в KV-хранилище плагина BB, а данные машины — в файлах JSON и JSONL (см. `docs/configuration.md`, раздел «Где хранятся данные»).
+The plugin has no database. Settings live in the BB plugin KV store, and machine data lives in JSON and JSONL files (see `docs/configuration.md`, section "Where Data Is Stored").
 
-## Точки входа
+## Entry Points
 
-| Файл | Где выполняется | Назначение |
+| File | Runs on | Purpose |
 |---|---|---|
-| `server.ts` | сервер BB (plugin server) | RPC страницы настроек, ИИ-сервис `local-voice`, CLI `voice-input`, рассылка конфига машинам, облачное распознавание на сервере при ключе из Env Catalog |
-| `host.ts` | машина распознавания (BB host) | управление движками и ключами, `transcribeDirect` / `transcribeFile`, `improveText`, история и записи |
-| `app.tsx` | браузер (plugin app) | страница настроек, действия композера, монтирование жизненного цикла записи |
-| `src/frontend/` | браузер | горячие клавиши, сессия записи, доставка текста в композер, Improve / Undo |
-| `src/pipeline.ts` | сервер и машина | общий код облачного распознавания и постобработки текста |
-| `python/voiced.py` | машина распознавания | демон, который держит модель в памяти между запросами |
+| `server.ts` | BB server (plugin server) | settings-page RPC, the `local-voice` AI service, the `voice-input` CLI, config delivery to machines, server-side cloud recognition when the key comes from Env Catalog |
+| `host.ts` | recognition machine (BB host) | engine and key management, `transcribeDirect` / `transcribeFile`, `improveText`, history and recordings |
+| `app.tsx` | browser (plugin app) | settings page, composer actions, mounting the recording lifecycle |
+| `src/frontend/` | browser | hotkeys, recording session, delivering text to the composer, Improve / Undo |
+| `src/pipeline.ts` | server and machine | shared cloud recognition and text post-processing code |
+| `python/voiced.py` | recognition machine | daemon that keeps the model in memory between requests |
 
-## Архитектурные заметки
+## Architecture Notes
 
-- **Три среды выполнения.** Сервер, машина распознавания и браузер общаются только через RPC-контракты из `src/contract.ts` и `src/host-contract.ts`.
-- **Секреты отдельно от настроек.** Значения ключей не попадают в конфиг, который сервер рассылает машинам, и не возвращаются в RPC настроек. На машине ключи лежат в `secrets.json` с правами `0600`.
-- **Облако без машины.** Если ключ облачного движка привязан к Env Catalog, сервер BB сам вызывает провайдера и ИИ-проход (`transcribeOnServer`). Такие запуски не пишут историю и записи.
-- **Один активный локальный демон.** Смена движка или модели Whisper останавливает устаревшие демоны; запросы к модели сериализованы через `_lock`.
-- **Совместимость с SDK.** Регистрация ИИ-сервиса перебирает варианты объявления в `src/ai-service-compat.ts`.
-- **Безопасная автоотправка.** Текст отправляется автоматически, только если черновик, маршрут и выделение не менялись с начала записи и ИИ-правка не в режиме `manual` или `intent`.
+- **Three runtimes.** The server, the recognition machine and the browser talk only through the RPC contracts in `src/contract.ts` and `src/host-contract.ts`.
+- **Secrets separate from settings.** Key values never enter the config the server pushes to machines and are never returned by settings RPC. On the machine, keys live in `secrets.json` with mode `0600`.
+- **Cloud without the machine.** When a cloud engine key is linked to Env Catalog, the BB server calls the provider and the AI pass itself (`transcribeOnServer`). Such runs write no history and no recordings.
+- **One active local daemon.** Switching the engine or Whisper model stops stale daemons; model requests are serialized through `_lock`.
+- **SDK compatibility.** AI service registration tries the declaration variants in `src/ai-service-compat.ts`.
+- **Safe auto-send.** Text is sent automatically only if the draft, route and selection have not changed since recording started and AI editing is not in `manual` or `intent` mode.
 
-Подробнее о компонентах и потоках данных: `docs/architecture.md`.
+More on components and data flow: `docs/architecture.md`.
 
-## Архитектура
+## Architecture
 
-Правила слоёв, направления зависимостей и антипаттерны описаны в `.ai-factory/ARCHITECTURE.md`.
+Layer rules, dependency directions and anti-patterns are described in `.ai-factory/ARCHITECTURE.md`.
 
-Шаблон: многослойная архитектура (Layered), адаптированная к трём средам выполнения BB-плагина.
+Pattern: Layered Architecture, adapted to the three runtimes of a BB plugin.
 
-## Команды
+## Commands
 
-| Команда | Назначение |
+| Command | Purpose |
 |---|---|
-| `npm ci` | установить зависимости по lock-файлу |
-| `npm run build` | встроить Python-файлы и собрать плагин |
-| `npm run typecheck` | проверить типы без сборки |
-| `npm test` | основные модульные тесты `tests/*.test.ts` |
-| `npm run test:host` / `test:server` / `test:ui` | интеграционные тесты машины, сервера и UI (`test:host` и `test:server` работают со сборкой из `dist/`) |
-| `bb voice-input status` / `setup` / `history 5` | состояние движка, установка, последние расшифровки |
+| `npm ci` | install dependencies from the lock file |
+| `npm run build` | embed the Python files and build the plugin |
+| `npm run typecheck` | type-check without building |
+| `npm test` | core unit tests `tests/*.test.ts` |
+| `npm run test:host` / `test:server` / `test:ui` | integration tests for the machine, server and UI (`test:host` and `test:server` use the build in `dist/`) |
+| `bb voice-input status` / `setup` / `history 5` | engine status, installation, recent transcripts |
 
-## Нефункциональные требования
+## Non-Functional Requirements
 
-- **Приватность:** локальные движки не отправляют аудио наружу; ключи не покидают машину или Env Catalog.
-- **Отзывчивость:** демон держит модель в памяти, `ping` отвечает сразу даже во время распознавания.
-- **Таймауты:** браузерный запрос — 60 с, ручное улучшение — 40 с, ИИ-проход — 30 с, передача на машину — до 10 минут.
-- **Переносимость:** горячие клавиши раздельные для Windows (`hotkeyWin*`, правый Ctrl) и macOS (правый Option); встроенные Python-файлы хранятся с окончаниями строк LF.
-- **Локализация:** все сообщения для пользователя проходят через словари `src/i18n/`.
+- **Privacy:** local engines do not send audio anywhere; keys do not leave the machine or Env Catalog.
+- **Responsiveness:** the daemon keeps the model in memory, and `ping` answers immediately even during recognition.
+- **Timeouts:** browser request — 60 s, manual improvement — 40 s, AI pass — 30 s, transfer to the machine — up to 10 minutes.
+- **Portability:** separate hotkeys for Windows (`hotkeyWin*`, right Ctrl) and macOS (right Option); embedded Python files are stored with LF line endings.
+- **Localization:** all user-facing messages go through the `src/i18n/` dictionaries.
 
-## Документация проекта
+## Project Documentation
 
-- `README.md` — лендинг: что это, быстрый старт, ссылки на документацию.
-- `docs/` — быстрый старт, диктовка, настройки, CLI, неполадки, устройство, API, разработка.
-- `PLUGIN_OVERVIEW.md` — описание для магазина плагинов BB.
-- `skills/voice-input/SKILL.md` — навык плагина для агентов BB.
+- `README.md` — landing page: what it is, quick start, links to the documentation.
+- `docs/` — getting started, dictation, configuration, CLI, troubleshooting, architecture, API, development.
+- `PLUGIN_OVERVIEW.md` — description for the BB plugin store.
+- `skills/voice-input/SKILL.md` — the plugin skill for BB agents.

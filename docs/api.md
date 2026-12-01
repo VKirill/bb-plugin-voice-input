@@ -1,88 +1,88 @@
-[← Устройство плагина](architecture.md) · [Back to README](../README.md) · [Разработка и тесты →](development.md)
+[← Architecture](architecture.md) · [Back to README](../README.md) · [Development and Testing →](development.md)
 
-# Справочник API
+# API Reference
 
-Плагин не публикует собственный REST API. Он реализует интерфейсы BB: RPC страницы плагина, RPC машины распознавания, ИИ-сервис и команды CLI. Все входы и выходы RPC проверяются схемами Zod; лишние поля отклоняются до обработчика.
+The plugin does not publish its own REST API. It implements BB interfaces: plugin page RPC, recognition machine RPC, an AI service and CLI commands. All RPC inputs and outputs are validated with Zod schemas; extra fields are rejected before the handler runs.
 
-## ИИ-сервис `local-voice`
+## AI Service `local-voice`
 
-| Свойство | Значение |
-|----------|----------|
-| Регистрация | `bb.experimental_aiServices.register` через `registerCompatibleAiService` |
-| Включение | `bb settings ai-services set voice local-voice` |
-| Вход | аудиофайл BB и подсказка `hint` |
-| Результат | распознанный текст; при ошибке выбрасывается исключение с текстом ошибки |
+| Property | Value |
+|----------|-------|
+| Registration | `bb.experimental_aiServices.register` via `registerCompatibleAiService` |
+| Enabling | `bb settings ai-services set voice local-voice` |
+| Input | a BB audio file and a `hint` |
+| Result | the recognized text; on failure an exception with the error text is thrown |
 
-Внутри сервис идёт тем же путём, что и `transcribeAudio`: облако на сервере при ключе из Env Catalog, иначе `transcribeDirect` на машине.
+Internally the service takes the same path as `transcribeAudio`: cloud on the server when the key comes from Env Catalog, otherwise `transcribeDirect` on the machine.
 
-## RPC страницы плагина
+## Plugin Page RPC
 
-Контракт `rpcContract` объявлен в `server.ts`. Путь к методам задаёт BB; браузер обращается к ним по адресу `POST /api/v1/plugins/voice-input/rpc/<метод>`.
+The `rpcContract` contract is declared in `server.ts`. BB defines the method paths; the browser calls them at `POST /api/v1/plugins/voice-input/rpc/<method>`.
 
-| Метод | Кто вызывает | Назначение |
-|-------|--------------|------------|
-| `state` | страница настроек | машина, движки, настройки, признаки «ключ задан», модели и прогресс загрузки |
-| `envKeys` | страница настроек | имена подходящих переменных окружения машины, без значений |
-| `catalogKeys` | страница настроек | доступен ли Env Catalog и какие в нём есть имена |
-| `setupEngine` | страница настроек | `{ engine }` — установить движок |
-| `downloadEngineModel` | страница настроек | `{ engine }` — скачать модель |
-| `diskModels` | страница настроек | модели на диске машины |
-| `deleteEngineModel` | страница настроек | `{ engine, model }` — удалить модель и вернуть освобождённый объём |
-| `updateSettings` | страница настроек | изменение настроек; ключи записываются на машину, а не возвращаются |
-| `uiLanguage` | браузерная диктовка | сохранённый язык интерфейса |
-| `transcribeAudio` | браузерная диктовка (резерв) | base64-звук, MIME-тип, имя файла, язык интерфейса → `{ ok, text, rawText?, error }` |
-| `improveText` | кнопка Improve | `{ text, uiLanguage? }` → `{ ok, text, error }` |
+| Method | Caller | Purpose |
+|--------|--------|---------|
+| `state` | settings page | machine, engines, settings, "key is set" flags, models and download progress |
+| `envKeys` | settings page | names of matching environment variables on the machine, without values |
+| `catalogKeys` | settings page | whether Env Catalog is available and which names it has |
+| `setupEngine` | settings page | `{ engine }` — install an engine |
+| `downloadEngineModel` | settings page | `{ engine }` — download a model |
+| `diskModels` | settings page | models on the machine's disk |
+| `deleteEngineModel` | settings page | `{ engine, model }` — delete a model and return the freed size |
+| `updateSettings` | settings page | settings change; keys are written to the machine, not returned |
+| `uiLanguage` | browser dictation | the saved interface language |
+| `transcribeAudio` | browser dictation (fallback) | base64 audio, MIME type, file name, interface language → `{ ok, text, rawText?, error }` |
+| `improveText` | Improve button | `{ text, uiLanguage? }` → `{ ok, text, error }` |
 
-`transcribeAudio` и `improveText` не выбрасывают исключения: ошибка возвращается в поле `error` с `ok: false`. `improveText` выполняется на сервере, если ключ ИИ-прохода известен серверу, иначе на машине с таймаутом 40 секунд.
+`transcribeAudio` and `improveText` do not throw: an error comes back in the `error` field with `ok: false`. `improveText` runs on the server when the server knows the AI pass key, otherwise on the machine with a 40-second timeout.
 
-## RPC машины распознавания
+## Recognition Machine RPC
 
-Контракт `managementContract` объявлен в `src/contract.ts`; `hostContract` в `src/host-contract.ts` — его синоним. Методы вызывает только сервер плагина через `host.call`.
+The `managementContract` contract is declared in `src/contract.ts`; `hostContract` in `src/host-contract.ts` is an alias for it. Only the plugin server calls these methods, through `host.call`.
 
-| Метод | Назначение |
-|-------|------------|
-| `identify` | имя хоста и платформа машины |
-| `applyConfig` | сохранить конфиг и остановить устаревшие демоны |
-| `setup` | установить движок, при необходимости заново |
-| `status` | пути к Python и `ffmpeg`, папка данных, состояние движков, число записей |
-| `downloadModel` | скачать модель; прогресс приходит сигналом `modelProgress` |
-| `envKeys` | имена непустых переменных окружения, похожих на ключи |
-| `setSecret` | записать один из четырёх ключей (`aiPassApiKey`, `openaiApiKey`, `googleApiKey`, `groqApiKey`) |
-| `secretsStatus` | какие ключи заданы, без значений |
-| `listModels` / `deleteModel` | модели на диске и их удаление |
-| `transcribeFile` | распознать файл, который уже лежит на машине |
-| `transcribeDirect` | распознать base64-звук из браузера или ИИ-сервиса → `{ ok, text, rawText?, error }` |
-| `improveText` | ИИ-правка текста по запросу |
-| `historyList` | последние 1–200 записей истории |
+| Method | Purpose |
+|--------|---------|
+| `identify` | host name and platform of the machine |
+| `applyConfig` | save the config and stop stale daemons |
+| `setup` | install an engine, optionally from scratch |
+| `status` | Python and `ffmpeg` paths, data folder, engine status, number of recordings |
+| `downloadModel` | download a model; progress arrives through the `modelProgress` signal |
+| `envKeys` | names of non-empty environment variables that look like keys |
+| `setSecret` | write one of the four keys (`aiPassApiKey`, `openaiApiKey`, `googleApiKey`, `groqApiKey`) |
+| `secretsStatus` | which keys are set, without values |
+| `listModels` / `deleteModel` | models on disk and their deletion |
+| `transcribeFile` | transcribe a file that is already on the machine |
+| `transcribeDirect` | transcribe base64 audio from the browser or the AI service → `{ ok, text, rawText?, error }` |
+| `improveText` | on-demand AI editing of text |
+| `historyList` | the last 1–200 history entries |
 
-## Запись истории
+## History Entry
 
-Каждая успешная расшифровка на машине добавляет строку в `history.jsonl`:
+Every successful transcript on the machine appends a line to `history.jsonl`:
 
-| Поле | Описание |
-|------|----------|
-| `id` | идентификатор записи |
-| `createdAt` | время создания |
-| `engine` | движок |
-| `durationMs` | длительность распознавания |
-| `audioPath` | путь к сохранённой записи или `null` |
-| `rawText` | текст до обработки |
-| `text` | итоговый текст |
+| Field | Description |
+|-------|-------------|
+| `id` | entry identifier |
+| `createdAt` | creation time |
+| `engine` | engine |
+| `durationMs` | recognition duration |
+| `audioPath` | path to the saved recording or `null` |
+| `rawText` | text before processing |
+| `text` | final text |
 
-## Протокол локального демона
+## Local Daemon Protocol
 
-Машина и демон обмениваются JSON-строками по Unix-сокету:
+The machine and the daemon exchange JSON lines over a Unix socket:
 
 ```json
-{"op": "transcribe", "...": "параметры запроса"}
+{"op": "transcribe", "...": "request parameters"}
 {"op": "ping"}
 {"op": "shutdown"}
 ```
 
-На ошибку демон отвечает `{ "ok": false, "code": "request_failed", "message": "..." }`.
+On error the daemon replies `{ "ok": false, "code": "request_failed", "message": "..." }`.
 
 ## See Also
 
-- [Команды CLI](cli.md) — команды поверх этих методов
-- [Устройство плагина](architecture.md) — как связаны среды выполнения
-- [Настройки](configuration.md) — поля, которые меняет `updateSettings`
+- [CLI Commands](cli.md) — commands built on these methods
+- [Architecture](architecture.md) — how the runtimes are connected
+- [Configuration](configuration.md) — the fields `updateSettings` changes

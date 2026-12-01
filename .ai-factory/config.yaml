@@ -16,7 +16,7 @@ language:
   # Language for generated artifacts (plans, specs, documentation)
   # Options: en, ru, de, fr, es, zh, ja, ko, pt, it
   # Default: en (same as ui if not specified)
-  artifacts: ru
+  artifacts: en
 
   # How to handle technical terms in translations
   # Options:
