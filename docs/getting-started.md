@@ -1,84 +1,84 @@
-[Back to README](../README.md) · [Диктовка и обработка текста →](usage.md)
+[Back to README](../README.md) · [Dictation and Text Processing →](usage.md)
 
-# Быстрый старт
+# Getting Started
 
-Установка плагина, выбор голосового сервиса, подготовка движка распознавания и проверка, что всё работает.
+Installing the plugin, choosing the voice service, preparing a recognition engine and checking that everything works.
 
-## Требования
+## Requirements
 
-| Что | Где нужно | Зачем |
-|-----|-----------|-------|
-| BB `>=0.48.1` и Plugin SDK `>=0.6.104` | сервер BB | плагин не запустится на более старых версиях |
-| Node.js и npm | машина, где собирается плагин | сборка и установка из исходников |
-| Python 3 и `ffmpeg` | машина распознавания | только для локальных движков Whisper и GigaAM |
-| macOS на Apple Silicon | машина распознавания | только для Whisper (`mlx-whisper`) |
-| API-ключ провайдера | Env Catalog, настройки плагина или переменная окружения | только для облачных движков Groq, OpenAI, Google |
+| What | Where | Why |
+|------|-------|-----|
+| BB `>=0.48.1` and Plugin SDK `>=0.6.104` | BB server | the plugin does not start on older versions |
+| Node.js and npm | the machine that builds the plugin | building and installing from source |
+| Python 3 and `ffmpeg` | recognition machine | only for the local engines Whisper and GigaAM |
+| macOS on Apple Silicon | recognition machine | only for Whisper (`mlx-whisper`) |
+| Provider API key | Env Catalog, plugin settings or an environment variable | only for the cloud engines Groq, OpenAI, Google |
 
-**Машина распознавания** — подключённая к BB машина (BB host), где работает распознавание. Это может быть сама машина сервера BB или любая другая. Как она выбирается, описано в [Настройках](configuration.md#машина-распознавания).
+The **recognition machine** is a machine connected to BB (BB host) where recognition runs. It can be the BB server machine itself or any other one. How it is chosen is described in [Configuration](configuration.md#recognition-machine).
 
-## Установка
+## Installation
 
-1. Установите зависимости и соберите плагин. `npm run build` сначала встраивает файлы из `python/`, затем вызывает `bb plugin build`:
+1. Install dependencies and build the plugin. `npm run build` first embeds the files from `python/`, then calls `bb plugin build`:
 
    ```sh
    npm ci
    npm run build
    ```
 
-2. Установите плагин в BB и выберите его голосовым сервисом:
+2. Install the plugin into BB and select it as the voice service:
 
    ```sh
    bb plugin install .
    bb settings ai-services set voice local-voice
    ```
 
-3. Выберите движок на странице плагина **Voice Input** в BB или из терминала.
+3. Pick an engine on the **Voice Input** plugin page in BB or from the terminal.
 
-### Вариант А: облачный движок
+### Option A: cloud engine
 
-Укажите движок и ключ на странице плагина (вкладка облачных провайдеров). Устанавливать на машину ничего не нужно.
+Set the engine and the key on the plugin page (the cloud providers tab). Nothing needs to be installed on the machine.
 
-Если ключ взят из Env Catalog, сервер BB сам обращается к провайдеру. Тогда облачная диктовка работает, даже когда машина распознавания выключена.
+If the key comes from Env Catalog, the BB server calls the provider itself. Cloud dictation then works even when the recognition machine is offline.
 
-### Вариант Б: локальный движок
+### Option B: local engine
 
-Установите движок на машину распознавания и заранее скачайте модель, чтобы первая диктовка не ждала загрузку:
+Install the engine on the recognition machine and download the model in advance, so the first dictation does not wait for the download:
 
 ```sh
 bb voice-input setup whisper
 bb voice-input download whisper
 ```
 
-`setup` ставит Python-пакеты движка в отдельное виртуальное окружение. Готовность движка не означает, что модель уже скачана: без `download` модель загрузится при первом распознавании.
+`setup` installs the engine's Python packages into a separate virtual environment. A ready engine does not mean the model is already downloaded: without `download`, the model is fetched on the first recognition.
 
-Для другой машины добавьте `--machine <имя>`.
+For another machine, add `--machine <name>`.
 
-## Проверка
+## Verify
 
-1. Проверьте состояние машины и движка:
+1. Check the state of the machine and the engine:
 
    ```sh
    bb voice-input status
    ```
 
-   В выводе должны быть пути к Python и `ffmpeg` (для локальных движков) и выбранный движок со статусом готовности.
+   The output should list the Python and `ffmpeg` paths (for local engines) and the selected engine with its readiness status.
 
-2. Откройте страницу плагина **Voice Input** в BB: она показывает машину, движки и настройки.
-3. Наговорите короткую фразу в чате BB (кнопка микрофона или правый Option на macOS / правый Ctrl на Windows). Текст должен появиться в черновике того чата, где началась запись.
-4. Посмотрите последние расшифровки:
+2. Open the **Voice Input** plugin page in BB: it shows the machine, the engines and the settings.
+3. Dictate a short phrase in a BB chat (the microphone button, or right Option on macOS / right Ctrl on Windows). The text should appear in the draft of the chat where recording started.
+4. Look at the recent transcripts:
 
    ```sh
    bb voice-input history 5
    ```
 
-## Откат
+## Rollback
 
-1. Верните прежний голосовой сервис: `bb settings ai-services set voice <id-прежнего-сервиса>`.
-2. Установите прежнюю версию плагина обычной командой `bb plugin install <путь>`. Отдельного скрипта удаления или фиксации версии в репозитории нет.
-3. Не удаляйте папку данных плагина на машине распознавания, пока не перенесли записи, историю и ключи: она не входит в собранный пакет.
+1. Restore the previous voice service: `bb settings ai-services set voice <previous-service-id>`.
+2. Install the previous plugin version with the usual `bb plugin install <path>`. The repository has no separate uninstall or version-pinning script.
+3. Do not delete the plugin data folder on the recognition machine until you have moved the recordings, history and keys: it is not part of the built package.
 
 ## See Also
 
-- [Настройки](configuration.md) — движки, ключи, словарь и места хранения данных
-- [Команды CLI](cli.md) — все команды `bb voice-input`
-- [Неполадки и подводные камни](troubleshooting.md) — что делать, если распознавание не работает
+- [Configuration](configuration.md) — engines, keys, vocabulary and data locations
+- [CLI Commands](cli.md) — all `bb voice-input` commands
+- [Troubleshooting](troubleshooting.md) — what to do when recognition does not work

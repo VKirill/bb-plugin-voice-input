@@ -1,71 +1,71 @@
-[← Команды CLI](cli.md) · [Back to README](../README.md) · [Устройство плагина →](architecture.md)
+[← CLI Commands](cli.md) · [Back to README](../README.md) · [Architecture →](architecture.md)
 
-# Неполадки и подводные камни
+# Troubleshooting
 
-Частые проблемы, их причины и что делать.
+Common problems, their causes and what to do.
 
-## Быстрая диагностика
+## Quick Diagnostics
 
-| Признак | Что проверить и сделать |
-|---------|-------------------------|
-| Установка локального движка сообщает, что нет Python | Установите Python 3 на машину распознавания и повторите `bb voice-input setup` |
-| Установка сообщает, что нет `ffmpeg` | Установите `ffmpeg` на машину распознавания и повторите установку |
-| Облачный движок в статусе «нужен ключ» | Выберите ключ из Env Catalog, введите его в настройках или задайте переменную окружения на машине |
-| Ошибка «Machine … is not among the connected ones» | Машина из `machine` или `--machine` не подключена к BB; подключите её или очистите настройку |
-| Ошибка «No connected machines» | К BB не подключена ни одна машина; для облачной диктовки без машины привяжите ключ к Env Catalog |
-| Загрузка модели идёт без процентов | GigaAM не сообщает общий размер, у Whisper он тоже бывает неизвестен — дождитесь окончания |
-| Браузер показал таймаут | См. раздел «Таймауты» ниже |
+| Symptom | What to check and do |
+|---------|----------------------|
+| Local engine setup reports that Python is missing | Install Python 3 on the recognition machine and repeat `bb voice-input setup` |
+| Setup reports that `ffmpeg` is missing | Install `ffmpeg` on the recognition machine and repeat the setup |
+| A cloud engine shows "needs key" | Pick a key from Env Catalog, type it into the settings or set an environment variable on the machine |
+| Error "Machine … is not among the connected ones" | The machine from `machine` or `--machine` is not connected to BB; connect it or clear the setting |
+| Error "No connected machines" | No machine is connected to BB; for cloud dictation without a machine, link the key to Env Catalog |
+| The model download shows no percentage | GigaAM does not report the total size, and Whisper sometimes does not either — wait for it to finish |
+| The browser showed a timeout | See the "Timeouts" section below |
 
-## Облачная диктовка остановилась вместе с машиной
+## Cloud Dictation Stopped Together with the Machine
 
-Ключи, введённые в настройках, и ключи из переменных окружения живут на машине распознавания. Если эта машина выключена, облачная диктовка с таким ключом не работает.
+Keys typed into the settings and keys from environment variables live on the recognition machine. If that machine is offline, cloud dictation with such a key does not work.
 
-**Решение:** привяжите ключ движка (и ключ ИИ-прохода) к Env Catalog. Тогда сервер BB сам вызывает провайдера и ИИ-проход. Учтите, что такие запуски не ведут историю и не сохраняют записи.
+**Fix:** link the engine key (and the AI pass key) to Env Catalog. The BB server then calls the provider and the AI pass itself. Note that such runs keep no history and save no recordings.
 
-## Таймауты
+## Timeouts
 
-| Операция | Ограничение |
-|----------|-------------|
-| Резервный запрос браузера на распознавание | 60 с |
-| Кнопка Improve | 40 с |
-| Вызов модели в ИИ-проходе | 30 с |
-| Распознавание через машину | 10 мин |
+| Operation | Limit |
+|-----------|-------|
+| Browser fallback recognition request | 60 s |
+| Improve button | 40 s |
+| Model call in the AI pass | 30 s |
+| Recognition through the machine | 10 min |
 
-Браузер может показать таймаут, пока машина ещё распознаёт длинную запись в рамках своих 10 минут. При расследовании отличайте резервный запрос браузера от обычного пути через голосовой сервис BB.
+The browser may show a timeout while the machine is still recognizing a long recording within its 10 minutes. When investigating, tell the browser fallback request apart from the normal path through the BB voice service.
 
-Медленные провайдеры и длинные записи могут не уложиться в лимиты. Если не удался необязательный ИИ-проход, остаётся текст после обычной очистки.
+Slow providers and long recordings may not fit the limits. If the optional AI pass fails, the text after ordinary cleanup is kept.
 
-## Автоотправка не сработала
+## Auto-send Did Not Fire
 
-Плагин отправляет сообщение, только если черновик не менялся с начала записи. Если вы печатали или добавляли вложение во время записи или распознавания, текст вставится, но сообщение не уйдёт. Автоотправка также отключена при ИИ-правке в режиме `intent` или с запуском `manual`. Подробнее — в [Диктовке](usage.md#автоотправка).
+The plugin sends the message only if the draft has not changed since recording started. If you typed or added an attachment during recording or recognition, the text is inserted but the message is not sent. Auto-send is also disabled for AI editing in `intent` mode or with the `manual` trigger. More in [Dictation](usage.md#auto-send).
 
-## Записи и история
+## Recordings and History
 
-- Если `saveRecordings` выключено или запись не удалось сохранить, звук лежит во временной папке. После неудачного распознавания повторить его из сохранённой записи нельзя.
-- Старые записи удаляются по `keepDays` только после успешного распознавания, а история `history.jsonl` не очищается. Поэтому `audioPath` в истории может указывать на уже удалённый файл.
+- If `saveRecordings` is off or the recording could not be saved, the audio sits in a temporary folder. After a failed recognition it cannot be retried from a saved recording.
+- Old recordings are deleted according to `keepDays` only after a successful recognition, while the `history.jsonl` history is never cleared. So `audioPath` in the history may point to a file that is already gone.
 
-## Готовый движок ещё без модели
+## Engine Ready but No Model Yet
 
-`bb voice-input setup` ставит пакеты и сообщает о готовности, но модель скачивается при первом распознавании. Первая диктовка может долго ждать загрузку. Скачайте модель заранее: `bb voice-input download`.
+`bb voice-input setup` installs packages and reports readiness, but the model is downloaded on the first recognition. The first dictation may wait a long time for the download. Download the model in advance: `bb voice-input download`.
 
-## Модели лежат вне папки плагина
+## Models Live Outside the Plugin Folder
 
-Окружения, записи и ключи хранятся в папке данных плагина, а модели — в `~/.cache/huggingface/hub/` и `~/.cache/gigaam/`. Резервная копия или удаление папки плагина модели не затрагивают. Управляйте моделями со страницы плагина: там видны модели на диске и есть удаление.
+Environments, recordings and keys are stored in the plugin data folder, while models live in `~/.cache/huggingface/hub/` and `~/.cache/gigaam/`. Backing up or deleting the plugin folder does not touch the models. Manage models from the plugin page: it shows the models on disk and can delete them.
 
-## Whisper на Mac с Intel
+## Whisper on an Intel Mac
 
-Плагин считает локальные движки доступными на любой машине с macOS и не проверяет процессор. При этом `mlx-whisper` работает только на Apple Silicon. Для Whisper выбирайте Mac на Apple Silicon.
+The plugin treats local engines as available on any macOS machine and does not check the CPU. Yet `mlx-whisper` runs only on Apple Silicon. For Whisper, pick a Mac with Apple Silicon.
 
-## Настройки и ключи на разных машинах
+## Settings and Keys on Different Machines
 
-Настройки хранятся на сервере BB, а ключи, записи и история — на машине распознавания. Отладку доставки конфига и ключей начинайте с того, какая машина выбрана (`bb voice-input status`).
+Settings are stored on the BB server, while keys, recordings and history live on the recognition machine. Start debugging config and key delivery by checking which machine is selected (`bb voice-input status`).
 
-## Неверное поле отменяет всё изменение
+## One Invalid Field Cancels the Whole Change
 
-Изменение настроек проверяется целиком: одно неверное поле отменяет сохранение остальных. Из CLI меняйте по одной настройке.
+A settings change is validated as a whole: one invalid field cancels saving the others. From the CLI, change one setting at a time.
 
 ## See Also
 
-- [Быстрый старт](getting-started.md) — установка и проверка
-- [Настройки](configuration.md) — ключи, машина и места хранения
-- [Команды CLI](cli.md) — `status`, `setup`, `download`
+- [Getting Started](getting-started.md) — installation and verification
+- [Configuration](configuration.md) — keys, machine and data locations
+- [CLI Commands](cli.md) — `status`, `setup`, `download`

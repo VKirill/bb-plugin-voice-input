@@ -1,96 +1,96 @@
-[← Быстрый старт](getting-started.md) · [Back to README](../README.md) · [Настройки →](configuration.md)
+[← Getting Started](getting-started.md) · [Back to README](../README.md) · [Configuration →](configuration.md)
 
-# Диктовка и обработка текста
+# Dictation and Text Processing
 
-Как начать и остановить запись, куда попадает текст и что с ним происходит после распознавания.
+How to start and stop recording, where the text goes, and what happens to it after recognition.
 
-## Как диктовать
+## How to Dictate
 
-| Способ | Что происходит |
-|--------|----------------|
-| Кнопка микрофона в композере BB | первое нажатие начинает запись, второе останавливает и отправляет на распознавание |
-| Удержание горячей клавиши дольше 280 мс | запись идёт, пока клавиша нажата; отпустили — запись остановлена |
-| Два быстрых нажатия (второе в течение 420 мс) | запись продолжается без удержания до следующего нажатия |
-| Одно короткое нажатие без второго | через 420 мс запись отменяется без распознавания |
+| Method | What happens |
+|--------|--------------|
+| Microphone button in the BB composer | the first press starts recording, the second stops it and sends it for recognition |
+| Holding the hotkey longer than 280 ms | recording runs while the key is held; release it and recording stops |
+| Two quick presses (the second within 420 ms) | recording continues hands-free until the next press |
+| A single short press with no second one | after 420 ms the recording is cancelled without recognition |
 
-Горячая клавиша по умолчанию — **правый Option** на macOS и других системах и **правый Ctrl** на Windows. Для Windows и остальных систем клавиши настраиваются отдельно.
+The default hotkey is **right Option** on macOS and other systems and **right Ctrl** on Windows. Windows and the other systems have separate hotkey settings.
 
-Записи короче 500 мс отбрасываются с сообщением «слишком коротко». Пока идёт запись, над композером видна полоса с волной звука. Запись не прерывается при переходе между тредами, файлами и настройками.
+Recordings shorter than 500 ms are discarded with a "too short" message. While recording, a bar with the sound waveform is shown above the composer. Recording is not interrupted when you move between threads, files and settings.
 
 > [!NOTE]
-> Живой предпросмотр текста и переключение на встроенный рекордер BB отложены. Запись идёт через рекордер плагина и его горячие клавиши.
+> Live text preview and switching to BB's native recorder are deferred. Recording uses the plugin recorder and its hotkeys.
 
-## Куда попадает текст
+## Where the Text Goes
 
-Текст вставляется в черновик **того композера, где началась запись**, в позицию курсора. Если этот композер уже закрыт, плагин дописывает текст в сохранённый черновик BB и возвращает вас к нему.
+The text is inserted into the draft of **the composer where recording started**, at the cursor position. If that composer is already closed, the plugin appends the text to the saved BB draft and takes you back to it.
 
-Если черновик или выделение изменились во время распознавания, плагин не вставляет текст в чужой композер и показывает предупреждение.
+If the draft or the selection changed during recognition, the plugin does not insert the text into a different composer and shows a warning instead.
 
-## Остановка по тишине
+## Stop on Silence
 
-Настройка `silenceStopSeconds` (по умолчанию `0` — выключено) останавливает запись после паузы заданной длины. В интерфейсе доступны значения 1, 1.5, 2, 2.5, 3 и 5 секунд.
+The `silenceStopSeconds` setting (default `0` — off) stops recording after a pause of the given length. The interface offers 1, 1.5, 2, 2.5, 3 and 5 seconds.
 
-Пауза засчитывается только после того, как речь длилась хотя бы 300 мс. Пока горячая клавиша удерживается, остановка по тишине не срабатывает.
+A pause counts only after speech has lasted at least 300 ms. While the hotkey is held, stop on silence does not trigger.
 
-## Автоотправка
+## Auto-send
 
-Настройка `autoSend` (по умолчанию выключена) отправляет сообщение сразу после вставки текста. Плагин **не отправляет сообщение**, если:
+The `autoSend` setting (off by default) sends the message right after the text is inserted. The plugin **does not send the message** if:
 
-- черновик, маршрут или выделение изменились после начала записи;
-- текст пришлось дописать в сохранённый черновик, а не в открытый композер;
-- в композере ещё идёт загрузка вложений;
-- включена ИИ-правка в режиме `intent` или с запуском `manual`.
+- the draft, route or selection changed after recording started;
+- the text had to be appended to the saved draft rather than the open composer;
+- attachments are still uploading in the composer;
+- AI editing is enabled in `intent` mode or with the `manual` trigger.
 
-## Обработка текста
+## Text Processing
 
-После распознавания текст проходит конвейер обработки на машине распознавания (или на сервере BB, если ключ облачного движка взят из Env Catalog):
+After recognition the text goes through a processing pipeline on the recognition machine (or on the BB server, if the cloud engine key comes from Env Catalog):
 
 ```mermaid
 flowchart LR
-  A[Распознанный текст] --> B[Починка терминов по словарю]
-  B --> C[Очистка]
-  C --> D{ИИ-проход включён и запускается автоматически?}
-  D -- да --> E[ИИ-правка]
-  D -- нет --> F[Готовый текст]
+  A[Recognized text] --> B[Vocabulary term repair]
+  B --> C[Cleanup]
+  C --> D{AI pass enabled and automatic?}
+  D -- yes --> E[AI editing]
+  D -- no --> F[Final text]
   E --> F
 ```
 
-### Словарь терминов
+### Term Vocabulary
 
-В словарь вносят имена, названия инструментов и продуктов. Он работает двумя способами:
+The vocabulary holds names of people, tools and products. It works in two ways:
 
-- **Подсказка распознаванию** (`vocabularyPrompt`) — слова из словаря передаются движку как подсказка. Подсказка строится только из словаря, длиной до 800 символов; для OpenAI-совместимых API она дополнительно обрезается до 896 символов.
-- **Починка терминов** (`vocabularyRepair`) — искажённые написания исправляются сравнением по «согласному скелету»: например, «Mail X» становится «MLX» без перечисления всех вариантов.
+- **Recognition hint** (`vocabularyPrompt`) — vocabulary words are passed to the engine as a hint. The hint is built only from the vocabulary, up to 800 characters; for OpenAI-compatible APIs it is additionally clamped to 896 characters.
+- **Term repair** (`vocabularyRepair`) — garbled spellings are fixed by matching "consonant skeletons": for example, "Mail X" becomes "MLX" without listing every variant.
 
-### Очистка
+### Cleanup
 
-- `cleanupFillers` удаляет слова-паразиты («э», «мм», «uh», «um» и другие).
-- `cleanupQuotes` приводит кавычки и пробелы к нормам языка: русского, английского, немецкого, французского, испанского, португальского или итальянского.
+- `cleanupFillers` removes filler words ("э", "мм", "uh", "um" and others).
+- `cleanupQuotes` brings quotes and spacing in line with the norms of the language: Russian, English, German, French, Spanish, Portuguese or Italian.
 
-### ИИ-проход
+### AI Pass
 
-Необязательная правка текста языковой моделью через любой OpenAI-совместимый API. Готовые пресеты: Groq, OpenCode Zen и OpenAI.
+Optional text editing by a language model through any OpenAI-compatible API. Presets: Groq, OpenCode Zen and OpenAI.
 
-| Настройка | Значения | Что меняет |
-|-----------|----------|------------|
-| `aiPassMode` | `terms` (по умолчанию) | строгий режим: модель исправляет только термины, результат проверяется пословной защитой |
-| | `intent` | контекстная правка: модель восстанавливает имена, убирает оговорки и учитывает самоисправления; получает исходный текст распознавания и не проходит пословную защиту |
-| `aiPassTrigger` | `automatic` (по умолчанию) | правка идёт сразу после распознавания |
-| | `manual` | правка запускается только кнопкой **Improve** или `Mod+Shift+U` |
-| `aiPassPrompt` | до 8000 символов | своя инструкция для режима `intent`; пустая строка — встроенная |
+| Setting | Values | Effect |
+|---------|--------|--------|
+| `aiPassMode` | `terms` (default) | strict mode: the model fixes terms only, and the result is checked by a word-level guard |
+| | `intent` | contextual editing: the model restores names, removes slips and applies self-corrections; it receives the original recognized text and skips the word-level guard |
+| `aiPassTrigger` | `automatic` (default) | editing runs right after recognition |
+| | `manual` | editing runs only via the **Improve** button or `Mod+Shift+U` |
+| `aiPassPrompt` | up to 8000 characters | a custom instruction for `intent` mode; an empty string uses the built-in one |
 
-Модели отправляется только надиктованный фрагмент и словарь, а не весь черновик и не история чата. Сохранение смысла в режиме `intent` — это инструкция модели, а не гарантия.
+Only the dictated fragment and the vocabulary are sent to the model, not the whole draft and not the chat history. Preserving meaning in `intent` mode is an instruction to the model, not a guarantee.
 
-Если необязательный ИИ-проход не удался, остаётся текст после обычной очистки.
+If the optional AI pass fails, the text after ordinary cleanup is kept.
 
 ### Improve / Undo
 
-При запуске `manual` в композерах треда и нового треда появляется кнопка **Improve** (или сочетание `Mod+Shift+U`). Она правит **последний надиктованный фрагмент**, а **Undo** возвращает его прежний вид за один шаг.
+With the `manual` trigger, thread and new-thread composers show an **Improve** button (or the `Mod+Shift+U` shortcut). It edits **the last dictated fragment**, and **Undo** restores its previous form in one step.
 
-Если вы изменили фрагмент, пока шла правка, плагин не заменяет его сразу, а предлагает применить результат или оставить свой вариант. Фрагменты запоминаются только в памяти страницы.
+If you change the fragment while editing is in progress, the plugin does not replace it right away; it offers to apply the result or keep your version. Fragments are remembered only in page memory.
 
 ## See Also
 
-- [Настройки](configuration.md) — все параметры диктовки, словаря и ИИ-прохода
-- [Неполадки и подводные камни](troubleshooting.md) — таймауты и пропавшая автоотправка
-- [Устройство плагина](architecture.md) — путь записи от браузера до машины распознавания
+- [Configuration](configuration.md) — all dictation, vocabulary and AI pass settings
+- [Troubleshooting](troubleshooting.md) — timeouts and missing auto-send
+- [Architecture](architecture.md) — the recording path from the browser to the recognition machine

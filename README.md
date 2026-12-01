@@ -50,8 +50,6 @@ bb voice-input history 5               # last five transcripts
 
 ## Documentation
 
-Detailed guides are written in Russian.
-
 | Guide | Description |
 |-------|-------------|
 | [Getting started](docs/getting-started.md) | Requirements, installation, first check, rollback |
