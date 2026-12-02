@@ -3,10 +3,14 @@
 export const SPACE_HOLD_MS = 300;
 export const COMPOSER_ROOT_SELECTOR = "[data-app-composer], [data-promptbox]";
 export const EDITOR_FIELD_SELECTOR = '[contenteditable="true"], textarea';
-export const NON_COMPOSER_INPUT_SELECTOR =
-  'input, textarea, select, [contenteditable="true"], .xterm, [data-terminal]';
-export const INTERACTIVE_TAP_SELECTOR =
-  'button, [role="button"], [role="checkbox"], [role="switch"]';
+// Пробел на этих элементах — их собственное действие (клик, раскрытие, прокрутка, ввод).
+export const INTERACTIVE_SELECTOR = [
+  "input", "textarea", "select", "button", "a[href]", "summary", "audio", "video", "label",
+  '[contenteditable="true"]', ".xterm", "[data-terminal]",
+  ...["button", "link", "checkbox", "switch", "radio", "tab", "combobox", "listbox", "slider", "spinbutton",
+    "tree", "treeitem", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox", "gridcell"]
+    .map((role) => `[role="${role}"]`),
+].join(", ");
 export const OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-promptbox-typeahead-menu]';
 
@@ -24,6 +28,11 @@ export interface SpaceDictationHost {
   holdSpaceEnabled: () => boolean;
   holdSpaceAnywhere?: () => boolean;
   spaceEnterSend?: () => boolean;
+  /**
+   * Можно ли диктовать в этот корень композера: он привязан к SDK-композеру,
+   * а без фокуса (`unfocused`) ещё и относится к открытому треду.
+   */
+  canDictateInto: (root: HTMLElement, unfocused: boolean) => boolean;
   getSessionState: () => "idle" | "recording" | "transcribing" | "error";
   startRecording: (root: HTMLElement) => Promise<boolean>;
   stopRecording: (options?: { forceSend?: boolean }) => Promise<void> | void;
@@ -51,6 +60,9 @@ function isTextEntryElement(element: Element | null): boolean {
   return Boolean(element?.closest?.('input, textarea, select, [contenteditable="true"]'));
 }
 
+// Физическая клавиша: с Option/Shift `key` бывает U+00A0, а `code` остаётся "Space".
+const isSpaceKey = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
+
 export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictationController {
   const { doc, win } = host;
   const resolveDelayMs = (): number => {
@@ -64,7 +76,6 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
   let hold: {
     root: HTMLElement;
     inEditor: boolean;
-    interactiveTapTarget: HTMLElement | null;
     started: boolean;
     starting: boolean;
     released: boolean;
@@ -103,36 +114,24 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
   };
 
   const resolveUnfocusedComposerRoot = (): HTMLElement | null => {
-    if (lastActiveRoot && isElementVisible(lastActiveRoot, win)) {
+    if (lastActiveRoot && isElementVisible(lastActiveRoot, win) && host.canDictateInto(lastActiveRoot, true)) {
       return lastActiveRoot;
     }
-    const appRoots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
-      isElementVisible(el, win),
+    // Нет однозначного композера открытого треда — ничего не делаем.
+    const roots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
+      isElementVisible(el, win) && host.canDictateInto(el, true),
     );
-    if (appRoots.length > 0) return appRoots[0]!;
-    const promptBoxes = Array.from(doc.querySelectorAll<HTMLElement>("[data-promptbox]")).filter((el) =>
-      isElementVisible(el, win),
-    );
-    return promptBoxes[0] ?? null;
+    return roots.length === 1 ? roots[0]! : null;
   };
 
-  const flushTap = (reason: "keyup" | "rollover" | "pointer") => {
+  const flushTap = () => {
     if (!hold || hold.started || hold.starting) return;
-    const { root, inEditor, interactiveTapTarget } = hold;
+    const { root, inEditor } = hold;
     hold = null;
     clearHoldTimer();
-    if (inEditor) {
-      if (root.isConnected) {
-        host.insertSpace(root);
-      }
-      return;
-    }
-    // Вне поля ввода короткий тап никогда не засоряет черновик пробелом;
-    // если фокус стоял на обычной кнопке/переключателе и отпустили Пробел — кликаем её.
-    if (reason === "keyup" && interactiveTapTarget && interactiveTapTarget.isConnected) {
-      try {
-        interactiveTapTarget.click();
-      } catch {}
+    // Вне поля ввода короткий тап никогда не засоряет черновик пробелом.
+    if (inEditor && root.isConnected) {
+      host.insertSpace(root);
     }
   };
 
@@ -165,6 +164,13 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
       hold.finish = finish;
     }
     settleHold();
+  };
+
+  const interrupt = () => {
+    if (hold && (hold.started || hold.starting)) {
+      refocusRoot = hold.root;
+    }
+    releaseHold("draft");
   };
 
   const settleRefocus = () => {
@@ -201,8 +207,12 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
     if (event.isComposing || event.keyCode === 229) return;
 
     if (event.key === "Enter" && swallowedEnter) {
-      consume(event);
-      return;
+      // Только автоповтор: новое нажатие после потерянного keyup проходит как обычно.
+      if (event.repeat) {
+        consume(event);
+        return;
+      }
+      swallowedEnter = false;
     }
 
     if (hold && event.key === "Escape") {
@@ -229,21 +239,34 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
       return;
     }
 
-    if (event.key === " " && swallowSpaceUp) {
-      consume(event);
-      return;
+    if (isSpaceKey(event) && swallowSpaceUp) {
+      // Автоповтор удерживаемого Пробела глотаем всегда.
+      if (event.repeat) {
+        consume(event);
+        return;
+      }
+      // Новое нажатие при незакрытом удержании: keyup потерялся — завершаем запись
+      // и ждём keyup уже этого нажатия.
+      if (hold && (hold.started || hold.starting)) {
+        consume(event);
+        interrupt();
+        return;
+      }
+      // Иначе keyup прошлого тапа потерялся: нажатие обрабатываем как обычное.
+      swallowSpaceUp = false;
+      flushTap();
     }
 
     // Rollover при быстром наборе: Space ещё нажат (< delayMs), но уже нажата следующая клавиша.
-    if (hold && !hold.started && !hold.starting && event.key !== " ") {
-      flushTap("rollover");
+    if (hold && !hold.started && !hold.starting && !isSpaceKey(event)) {
+      flushTap();
     }
 
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || blockedByOverlay()) {
       return;
     }
 
-    if (event.key !== " " || event.repeat || hold || !host.holdSpaceEnabled() || host.getSessionState() !== "idle") {
+    if (!isSpaceKey(event) || event.repeat || hold || !host.holdSpaceEnabled() || host.getSessionState() !== "idle") {
       return;
     }
 
@@ -255,25 +278,18 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
 
     let root: HTMLElement | null = null;
     let inEditor = false;
-    let interactiveTapTarget: HTMLElement | null = null;
 
     if (editor && editorRoot) {
-      if (!isElementVisible(editorRoot, win)) return;
+      // Только поле композера открытого чата, привязанное к SDK; редакторы
+      // очереди и правки сообщений печатают пробел как обычно.
+      if (!isElementVisible(editorRoot, win) || !host.canDictateInto(editorRoot, false)) return;
       root = editorRoot;
       inEditor = true;
-    } else if (host.holdSpaceAnywhere?.() ?? true) {
-      // Чужие поля ввода, селекты и терминал не перехватываем.
-      if (target?.closest?.(NON_COMPOSER_INPUT_SELECTOR)) return;
+    } else if (host.holdSpaceAnywhere?.() ?? false) {
+      // Фокус на кнопке, ссылке, поле, вкладке, плеере и т. п.: Пробел — их действие.
+      if (target && target !== doc.body && target !== doc.documentElement && target.closest(INTERACTIVE_SELECTOR)) return;
       root = resolveUnfocusedComposerRoot();
       if (!root) return;
-      const interactive = target?.closest<HTMLElement>(INTERACTIVE_TAP_SELECTOR) ?? null;
-      if (
-        interactive &&
-        !interactive.closest("#bb-voice-active-bar") &&
-        !interactive.hasAttribute("data-promptbox-voice-trigger")
-      ) {
-        interactiveTapTarget = interactive;
-      }
     } else {
       return;
     }
@@ -283,7 +299,6 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
     const currentHold = {
       root,
       inEditor,
-      interactiveTapTarget,
       started: false,
       starting: false,
       released: false,
@@ -294,13 +309,8 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
       holdTimer = undefined;
       if (hold !== currentHold) return;
       if (!isElementVisible(root!, win) || blockedByOverlay() || host.getSessionState() !== "idle") {
-        flushTap("rollover");
+        flushTap();
         return;
-      }
-      if (currentHold.interactiveTapTarget && doc.activeElement === currentHold.interactiveTapTarget) {
-        try {
-          currentHold.interactiveTapTarget.blur();
-        } catch {}
       }
       currentHold.starting = true;
       refocusRoot = root!;
@@ -322,22 +332,15 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
     if (event.key === "Enter") {
       swallowedEnter = false;
     }
-    if (event.key === " " && swallowSpaceUp) {
+    if (isSpaceKey(event) && swallowSpaceUp) {
       consume(event);
       swallowSpaceUp = false;
       if (hold && (hold.started || hold.starting)) {
         releaseHold("draft");
       } else {
-        flushTap("keyup");
+        flushTap();
       }
     }
-  };
-
-  const interrupt = () => {
-    if (hold && (hold.started || hold.starting)) {
-      refocusRoot = hold.root;
-    }
-    releaseHold("draft");
   };
 
   const onBlur = () => {
@@ -369,7 +372,7 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
     if (!hold) {
       refocusRoot = null;
     } else if (!hold.started && !hold.starting) {
-      flushTap("pointer");
+      flushTap();
     } else {
       interrupt();
     }

@@ -205,3 +205,46 @@ test("thread context is resolved from BB SDK and forwarded only when aiPassThrea
     await harness.lifecycle.dispose();
   }
 });
+
+test("thread context is neither resolved nor forwarded when it is off or the AI pass is in terms mode", async () => {
+  for (const settings of [
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: false },
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true, vocabulary: "ReelWorks" },
+  ]) {
+    const hostCalls = [];
+    const sdkCalls = [];
+    const host = makeHostResponse({ id: "host_ctx_off", name: "ctx-off", status: "connected" });
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "voice-input",
+      dataDir: join(tmpdir(), "voice-ctx-off-test"),
+      sdk: {
+        hosts: { list: async () => [host] },
+        threads: {
+          get: async ({ threadId }) => { sdkCalls.push("threads.get"); return { id: threadId, title: "T", projectId: "p" }; },
+          conversationOutline: async () => { sdkCalls.push("conversationOutline"); return { items: [], maxSeq: 0 }; },
+        },
+        projects: { get: async ({ projectId }) => { sdkCalls.push("projects.get"); return { id: projectId, name: "P" }; } },
+      },
+      experimental_callHostRpc: async (call) => {
+        hostCalls.push(call);
+        if (call.method === "identify") return { hostname: hostname(), platform: "linux" };
+        if (call.method === "applyConfig") return { applied: true };
+        if (call.method === "transcribeDirect") return { ok: true, text: "ok", rawText: "ok", error: null };
+        throw new Error(`Unexpected host call: ${call.method}`);
+      },
+    });
+    try {
+      await bb.storage.kv.set("settings", settings);
+      await plugin(bb);
+      const res = await harness.behavior.callRpc("transcribeAudio", {
+        audioBase64: "YQ==", mimeType: "audio/webm", threadId: "thr_rw", prompt: "Draft prefix: ",
+      });
+      assert.equal(res.ok, true, JSON.stringify(settings));
+      const direct = hostCalls.find((c) => c.method === "transcribeDirect");
+      assert.equal(direct.input.context, undefined, JSON.stringify(settings));
+      assert.deepEqual(sdkCalls, [], JSON.stringify(settings));
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  }
+});

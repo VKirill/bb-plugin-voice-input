@@ -801,7 +801,10 @@ function VoiceInputSettings() {
               <Row label={t.dictation.spaceHoldDelay} hint={t.dictation.spaceHoldDelayHint}>
                 <Select
                   value={String(values.spaceHoldDelayMs ?? 300)}
-                  options={["200", "250", "300", "400", "500"].map((ms) => ({
+                  // Значение, заданное через CLI вне пресетов, тоже показываем.
+                  options={[...new Set(["200", "250", "300", "400", "500", String(values.spaceHoldDelayMs ?? 300)])]
+                    .sort((a, b) => Number(a) - Number(b))
+                    .map((ms) => ({
                     value: ms,
                     label: t.dictation.spaceHoldDelayMs(Number(ms)),
                   }))}
@@ -917,20 +920,26 @@ function VoiceInputSettings() {
                   onChange={(next) => void save({ aiPassMode: next })}
                 />
               </Row>
-              <Toggle
-                label={t.vocabulary.aiThreadContext}
-                hint={t.vocabulary.aiThreadContextHint}
-                checked={values.aiPassThreadContext === true}
-                onChange={(next) => void save({ aiPassThreadContext: next })}
-              />
-              {values.aiPassThreadContext === true && (
+              {values.aiPassMode === "intent" && (
+                <Toggle
+                  label={t.vocabulary.aiThreadContext}
+                  hint={t.vocabulary.aiThreadContextHint}
+                  checked={values.aiPassThreadContext === true}
+                  onChange={(next) => void save({ aiPassThreadContext: next })}
+                />
+              )}
+              {values.aiPassMode === "intent" && values.aiPassThreadContext === true && (
                 <div className="flex flex-col gap-2.5 rounded-md bg-muted/40 p-2.5">
                   <Row label={t.vocabulary.aiContextMessages} hint={t.vocabulary.aiContextMessagesHint}>
                     <Select
                       value={String(values.aiPassContextMessages ?? 6)}
                       options={[
                         { value: "0", label: t.vocabulary.aiContextMessagesOff },
-                        ...["3", "6", "10", "15"].map((count) => ({
+                        // Значение, заданное через CLI вне пресетов (0–20), тоже показываем.
+                        ...[...new Set(["3", "6", "10", "15", "20", String(values.aiPassContextMessages ?? 6)])]
+                          .filter((count) => count !== "0")
+                          .sort((a, b) => Number(a) - Number(b))
+                          .map((count) => ({
                           value: count,
                           label: t.vocabulary.aiContextMessagesCount(Number(count)),
                         })),

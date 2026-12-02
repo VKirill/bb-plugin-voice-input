@@ -3,8 +3,9 @@
 // 2. Отображает аккуратную панель записи с живой анимацией звуковой волны в поле ввода.
 // 3. Следует за пользователем при переходах между чатами без бесконечных циклов DOM и просадок FPS.
 
-import { getComposerCaretOffset, rememberComposerCaretFromDocument } from "./composer-insert.ts";
+import { COMPOSER_EDITOR_SELECTOR, getComposerCaretOffset, rememberComposerCaretFromDocument } from "./composer-insert.ts";
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { manualImprovement } from "./manual-improvement.ts";
 import { mountActiveSessionKeys } from "./session-keys.ts";
 import { mountSpaceHoldDictation } from "./space-hold.ts";
@@ -106,16 +107,32 @@ export function findVoiceButton(target: EventTarget | null): HTMLElement | null 
   return null;
 }
 
+// Сервер принимает заголовок до 500 символов; контекст треда обрезает его до 400.
+const MAX_THREAD_TITLE_CHARS = 400;
+
+function routeThreadId(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  return /\/threads\/([^/?#]+)/.exec(window.location.pathname)?.[1]
+    ?? /#(thr_[a-z0-9]+)/.exec(window.location.hash ?? "")?.[1];
+}
+
+/** Композер относится к открытому сейчас треду (или к новому треду вне треда). */
+function composerMatchesRoute(composer: PluginComposerApi): boolean {
+  const threadId = routeThreadId();
+  return composer.scope.kind === "thread" ? composer.scope.threadId === threadId : !threadId;
+}
+
 export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarget {
-  const composer = manualImprovement.getComposerForElement(
-    root ?? (typeof document !== "undefined" ? (document.activeElement as Element | null) : null),
-  );
+  const anchor = root ?? (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null);
+  const composer = manualImprovement.getComposerForElement(anchor);
   let promptContext: string | undefined;
   try {
-    const scopeRoot = root ?? (typeof document !== "undefined" ? document : null);
-    const editor = scopeRoot?.querySelector<HTMLElement>(
-      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"], [contenteditable="true"], textarea',
-    );
+    // Поле ввода ищем только внутри композера цели (или первого композера страницы,
+    // как раньше): посторонние textarea и редакторы на странице не читаем.
+    const composerRoot = anchor?.closest?.<HTMLElement>("[data-app-composer], [data-promptbox]") ?? null;
+    const scopeRoot = composerRoot?.closest<HTMLElement>("[data-app-composer]") ?? composerRoot
+      ?? (typeof document !== "undefined" ? document : null);
+    const editor = scopeRoot?.querySelector<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
     if (composer) {
       const full = composer.draft.text;
       const caret = editor ? getComposerCaretOffset(editor) : null;
@@ -137,8 +154,9 @@ export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarge
     const pathname = window.location.pathname;
     const projectThreadMatch = /\/projects\/([^/]+)\/threads\/([^/]+)/.exec(pathname);
     if (projectThreadMatch) {
-      if (!projectId) projectId = projectThreadMatch[1];
+      // Проект из адреса относится только к треду из адреса.
       if (!threadId) threadId = projectThreadMatch[2];
+      if (!projectId && threadId === projectThreadMatch[2]) projectId = projectThreadMatch[1];
     } else if (!threadId) {
       const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
       if (threadMatch) {
@@ -163,6 +181,7 @@ export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarge
       threadTitle = document.title.split("·")[0]?.trim() || "";
     }
   } catch {}
+  threadTitle = threadTitle.slice(0, MAX_THREAD_TITLE_CHARS);
 
   return threadId
     ? { kind: "thread", threadId, projectId, originPath, threadTitle, promptContext }
@@ -282,17 +301,18 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     lastTriggerTime = now;
 
     rememberComposerCaretFromDocument();
-    toggleVoiceRecording();
+    toggleVoiceRecording(micButton);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target && findVoiceButton(event.target)) {
+    const micButton = event.target ? findVoiceButton(event.target) : null;
+    if (micButton) {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
         rememberComposerCaretFromDocument();
-        toggleVoiceRecording();
+        toggleVoiceRecording(micButton);
         return;
       }
     }
@@ -315,16 +335,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
   };
 
-  const sessionKeys = mountActiveSessionKeys({
-    doc: document,
-    win: window,
-    sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
-    getSessionState: () => globalVoiceSession.getSnapshot().state,
-    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
-    requestSendAfterTranscription: () => globalVoiceSession.requestSendAfterTranscription(),
-    cancelRecording: () => globalVoiceSession.cancelRecording(),
-    focusComposer,
-  });
+  // Удержание Пробела монтируется первым: Enter во время удержания обрабатывает оно
+  // (spaceEnterSend), а не общий обработчик Enter во время сессии.
   const spaceDictation = mountSpaceHoldDictation({
     doc: document,
     win: window,
@@ -332,6 +344,10 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     holdSpaceAnywhere: () => currentBehavior.holdSpaceAnywhere,
     holdDelayMs: () => currentBehavior.spaceHoldDelayMs,
     spaceEnterSend: () => currentBehavior.spaceEnterSend,
+    canDictateInto: (root, unfocused) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      return Boolean(composer && (!unfocused || composerMatchesRoute(composer)));
+    },
     getSessionState: () => globalVoiceSession.getSnapshot().state,
     startRecording: async (root) => {
       rememberComposerCaretFromDocument();
@@ -342,15 +358,31 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
     cancelRecording: () => globalVoiceSession.cancelRecording(),
     insertSpace: (root) => {
-      const composer = manualImprovement.getComposerForElement(root);
-      if (composer) {
-        composer.insert(" ");
-        return;
-      }
+      try {
+        const composer = manualImprovement.getComposerForElement(root);
+        if (composer) {
+          composer.insert(" ");
+          return;
+        }
+      } catch {}
       try {
         document.execCommand("insertText", false, " ");
       } catch {}
     },
+    focusComposer,
+  });
+  const sessionKeys = mountActiveSessionKeys({
+    doc: document,
+    win: window,
+    sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
+    isSessionComposer: (root) => {
+      const key = globalVoiceSession.getComposerKey();
+      return key !== null && manualImprovement.getComposerForElement(root)?.key === key;
+    },
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    requestSendAfterTranscription: () => globalVoiceSession.requestSendAfterTranscription(),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
     focusComposer,
   });
   // Пока клавишу держат, человек сам решает, когда закончить: тишина не в счёт.

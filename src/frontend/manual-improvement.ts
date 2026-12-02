@@ -93,8 +93,8 @@ export class ManualImprovement {
         if (key) return this.composers.get(key) ?? null;
       }
     }
-    const all = [...this.composers.values()];
-    return all.length === 1 ? all[0]! : null;
+    // Без привязанного корня композер не угадываем: иначе текст уйдёт в чужой чат.
+    return null;
   }
 
   insertDictation(scope: string, text: string, rawText: string, offsetHint?: number | null): boolean | "blocked" {

@@ -1,6 +1,9 @@
 // Клавиатурное управление (Enter / Escape) во время активной записи и распознавания.
+// Работает только при включённой настройке и только в поле ввода композера
+// текущей сессии или без фокуса (body): кнопки, ссылки и чужие поля не трогаем.
 
-export const COMPOSER_ROOT_SELECTOR = "[data-app-composer], [data-promptbox]";
+import { COMPOSER_EDITOR_SELECTOR } from "./composer-insert.ts";
+
 export const OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-promptbox-typeahead-menu]';
 
@@ -8,6 +11,8 @@ export interface ActiveSessionKeysHost {
   doc: Document;
   win: Window;
   sendOnEnterDuringTranscription: () => boolean;
+  /** Корень композера принадлежит текущей сессии диктовки. */
+  isSessionComposer: (root: HTMLElement) => boolean;
   getSessionState: () => "idle" | "recording" | "transcribing" | "error";
   stopRecording: (options?: { forceSend?: boolean }) => Promise<void> | void;
   requestSendAfterTranscription: () => boolean;
@@ -39,10 +44,11 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
   let lastActiveRoot: HTMLElement | null = null;
   let refocusRoot: HTMLElement | null = null;
 
+  // Без stopImmediatePropagation: соседние слушатели окна (прерывание PTT-клавиши)
+  // продолжают видеть Enter/Escape, а до композера событие не доходит.
   const consume = (event: KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    event.stopImmediatePropagation();
   };
 
   const blockedByOverlay = (): boolean => {
@@ -62,17 +68,13 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
   };
 
   const resolveUnfocusedComposerRoot = (): HTMLElement | null => {
-    if (lastActiveRoot && isElementVisible(lastActiveRoot, win)) {
+    if (lastActiveRoot && isElementVisible(lastActiveRoot, win) && host.isSessionComposer(lastActiveRoot)) {
       return lastActiveRoot;
     }
-    const appRoots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
-      isElementVisible(el, win),
+    const roots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
+      isElementVisible(el, win) && host.isSessionComposer(el),
     );
-    if (appRoots.length > 0) return appRoots[0]!;
-    const promptBoxes = Array.from(doc.querySelectorAll<HTMLElement>("[data-promptbox]")).filter((el) =>
-      isElementVisible(el, win),
-    );
-    return promptBoxes[0] ?? null;
+    return roots.length === 1 ? roots[0]! : null;
   };
 
   const settleRefocus = () => {
@@ -108,24 +110,30 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
     const target = event.target && typeof (event.target as Element).closest === "function"
       ? (event.target as Element)
       : null;
-    const direct = findComposerRoot(target);
-    if (direct) return direct;
-    if (target?.closest?.("#bb-voice-active-bar")) {
-      return resolveUnfocusedComposerRoot() ?? doc.querySelector<HTMLElement>(COMPOSER_ROOT_SELECTOR);
-    }
-    if (!isTextEntryElement(target)) {
+    // Без фокуса: событие приходит на body/html.
+    if (!target || target === doc.body || target === doc.documentElement) {
       return resolveUnfocusedComposerRoot();
     }
-    return null;
+    // Иначе только поле ввода композера текущей сессии; кнопки, ссылки,
+    // плашка записи и чужие поля сохраняют своё поведение.
+    const editor = target.closest<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
+    const root = findComposerRoot(editor);
+    return root && host.isSessionComposer(root) ? root : null;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (!host.sendOnEnterDuringTranscription()) return;
     if (doc.documentElement?.dataset?.bbVoiceHotkeyCapture === "1") return;
     if (event.isComposing || event.keyCode === 229) return;
 
     if (event.key === "Enter" && swallowedEnter) {
-      consume(event);
-      return;
+      // Глотаем только автоповтор той же нажатой клавиши: новое нажатие
+      // (в том числе после потерянного keyup) обрабатывается как обычно.
+      if (event.repeat) {
+        consume(event);
+        return;
+      }
+      swallowedEnter = false;
     }
 
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || blockedByOverlay()) {
@@ -163,7 +171,7 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
       // Блокируем преждевременную отправку черновика, пока распознавание ещё в пути.
       consume(event);
       swallowedEnter = true;
-      if (!event.repeat && host.sendOnEnterDuringTranscription()) {
+      if (!event.repeat) {
         host.requestSendAfterTranscription();
       }
     }

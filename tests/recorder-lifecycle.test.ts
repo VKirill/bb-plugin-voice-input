@@ -321,3 +321,61 @@ test("forceSend and requestSendAfterTranscription submit even in intent AI mode,
   await session.stopAndTranscribe({ forceSend: true });
   assert.deepEqual(sent, ["Prefix. готово", "сразу отправь"]);
 });
+
+test("thread context fields are sent only when thread context actually applies", async (t) => {
+  const { session, recorders, payloads, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  t.after(resetDictationSettings);
+  const target = {
+    kind: "thread" as const,
+    threadId: "thr_ctx",
+    projectId: "proj_ctx",
+    threadTitle: "T".repeat(450),
+    promptContext: "draft before",
+  };
+  const record = async () => {
+    await session.startRecording(target);
+    recorders.at(-1)!.emit("WEBM");
+    advance();
+    await session.stopAndTranscribe();
+    return payloads.at(-1)!;
+  };
+
+  const cases = [
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: false },
+    // terms mode never uses the context, so it must not be sent either
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true },
+    { aiPassEnabled: false, aiPassMode: "intent", aiPassThreadContext: true },
+  ];
+  for (const settings of cases) {
+    publishDictationSettings(settings);
+    const sent = await record();
+    assert.equal(sent.threadTitle, undefined, JSON.stringify(settings));
+    assert.equal(sent.threadId, undefined, JSON.stringify(settings));
+    assert.equal(sent.projectId, undefined, JSON.stringify(settings));
+  }
+
+  publishDictationSettings({ aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true });
+  const sent = await record();
+  assert.equal(sent.threadId, "thr_ctx");
+  assert.equal(sent.projectId, "proj_ctx");
+  assert.ok(sent.threadTitle && sent.threadTitle.length <= 400, `title length ${sent.threadTitle?.length}`);
+});
+
+test("Enter during transcription does not promise a send when no composer was captured", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  const inflight = deferred<{ ok: boolean; text: string; error: string | null }>();
+  const started = deferred<void>();
+  session.setTranscribeFn(async () => { started.resolve(); return await inflight.promise; });
+  await session.startRecording({ kind: "thread", threadId: "thr_none" });
+  recorders[0]!.emit("WEBM");
+  advance();
+  const job = session.stopAndTranscribe();
+  await started.promise;
+  assert.equal(session.getComposerKey(), null);
+  assert.equal(session.requestSendAfterTranscription(), false);
+  assert.notEqual(session.getSnapshot().sendingPending, true);
+  inflight.resolve({ ok: false, text: "", error: null });
+  await job;
+});

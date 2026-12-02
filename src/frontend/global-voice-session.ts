@@ -22,7 +22,7 @@ import {
   type ComposerDestination,
 } from "./composer-delivery.ts";
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
-import { getDictationSettings, manualEditingEnabled } from "./dictation-settings.ts";
+import { getDictationSettings, isAiPassThreadContextEnabled, manualEditingEnabled } from "./dictation-settings.ts";
 
 export type VoiceRecordingState = "idle" | "recording" | "transcribing" | "error";
 
@@ -61,6 +61,15 @@ export type StopAndTranscribeOptions =
       transcribeFn?: TranscribeFunction;
       forceSend?: boolean;
     };
+
+// Лимиты схемы transcribeAudio на сервере: id до 200, заголовок до 500 (берём 400, как контекст треда).
+function threadContextFields(target: VoiceTarget | null) {
+  return {
+    ...(target?.threadId ? { threadId: target.threadId.slice(0, 200) } : {}),
+    ...(target?.projectId ? { projectId: target.projectId.slice(0, 200) } : {}),
+    ...(target?.threadTitle ? { threadTitle: target.threadTitle.slice(0, 400) } : {}),
+  };
+}
 
 function resolveAudioMimeType(): string {
   if (typeof MediaRecorder === "undefined") {
@@ -415,8 +424,16 @@ export class GlobalVoiceSession {
     }
   }
 
+  /** Ключ SDK-композера, в который попадёт текст текущей сессии. */
+  public getComposerKey(): string | null {
+    return this.composerDestination?.key ?? null;
+  }
+
+  // Общий механизм «отправить после распознавания»: Enter во время распознавания
+  // взводит этот флаг, а Enter при удержании Пробела передаёт forceSend в stopAndTranscribe.
   public requestSendAfterTranscription(): boolean {
-    if (this.snapshot.state !== "transcribing") {
+    // Без захваченного композера отправить нечего: не обещаем отправку в плашке.
+    if (this.snapshot.state !== "transcribing" || !this.composerDestination) {
       return false;
     }
     this.forceSendPending = true;
@@ -520,9 +537,8 @@ export class GlobalVoiceSession {
         mimeType: this.mimeType,
         filename: `recording.${ext}`,
         prompt: currentTarget?.promptContext ?? null,
-        ...(currentTarget?.threadId ? { threadId: currentTarget.threadId } : {}),
-        ...(currentTarget?.projectId ? { projectId: currentTarget.projectId } : {}),
-        ...(currentTarget?.threadTitle ? { threadTitle: currentTarget.threadTitle } : {}),
+        // Поля треда нужны только контексту ИИ-редактуры; без него их не отправляем.
+        ...(isAiPassThreadContextEnabled() ? threadContextFields(currentTarget) : {}),
         uiLanguage: frontendLanguage(),
       });
 

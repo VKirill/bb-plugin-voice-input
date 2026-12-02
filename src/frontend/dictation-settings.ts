@@ -21,8 +21,10 @@ let editorSignature = "";
 const listeners = new Set<() => void>();
 
 export const getDictationSettings = () => snapshot;
-export const isAiPassThreadContextEnabled = () => snapshot.ready && threadContextEnabledFlag;
-export const isAiPassContextDraftEnabled = () => snapshot.ready && threadContextEnabledFlag && contextDraftEnabledFlag;
+// Контекст треда работает только в редактуре по замыслу: строгий режим терминов его не использует.
+export const isAiPassThreadContextEnabled = () =>
+  snapshot.ready && snapshot.aiPassEnabled && snapshot.aiPassMode === "intent" && threadContextEnabledFlag;
+export const isAiPassContextDraftEnabled = () => isAiPassThreadContextEnabled() && contextDraftEnabledFlag;
 export const getDictationSettingsRevision = () => revision;
 export const getDictationGeneration = () => generation;
 export function subscribeDictationSettings(listener: () => void) {

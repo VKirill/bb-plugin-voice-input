@@ -270,7 +270,8 @@ export default async function plugin(bb: BbPluginApi) {
         enabled: values.aiPassEnabled,
         trigger: values.aiPassTrigger,
         mode: values.aiPassMode,
-        threadContext: values.aiPassThreadContext,
+        // Строгий режим терминов контекст не использует: не запрашиваем его из BB.
+        threadContext: values.aiPassThreadContext && values.aiPassMode === "intent",
         contextMessages: values.aiPassContextMessages,
         contextDraft: values.aiPassContextDraft,
         prompt: values.aiPassPrompt,
