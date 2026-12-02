@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import { mountActiveSessionKeys } from "../src/frontend/session-keys.ts";
 
-function setupDom(t: TestContext, options: { enterDuringTranscription?: boolean } = {}) {
+function setupDom(t: TestContext, options: { enterDuringTranscription?: boolean; otherBound?: boolean } = {}) {
   const dom = new JSDOM(
     `<!doctype html><html><body>
       <input id="search" type="text" />
@@ -46,6 +46,8 @@ function setupDom(t: TestContext, options: { enterDuringTranscription?: boolean 
     doc: document,
     win: window as unknown as Window,
     sendOnEnterDuringTranscription: () => enterSends,
+    // The other composer is unbound (queued message) unless it is a split-view thread.
+    isBoundComposer: (root) => root === composerRoot || (options.otherBound === true && root === otherRoot),
     isSessionComposer: (root) => root === composerRoot,
     getSessionState: () => state,
     stopRecording: ({ forceSend } = {}) => {
@@ -193,4 +195,25 @@ test("Escape cancels recording or transcription, while non-composer inputs stay 
   const esc = h.key("keydown", "Escape");
   assert.equal(esc.defaultPrevented, true);
   assert.deepEqual(h.events, ["cancel"]);
+});
+
+test("unfocused Enter/Escape do nothing while two bound composers are visible", (t) => {
+  const h = setupDom(t, { otherBound: true });
+  h.setState("transcribing");
+  for (const keyName of ["Enter", "Escape"]) {
+    const ev = h.key("keydown", keyName, h.document.body);
+    assert.equal(ev.defaultPrevented, false, keyName);
+    h.key("keyup", keyName, h.document.body);
+  }
+  assert.deepEqual(h.events, []);
+});
+
+test("unfocused Enter does nothing when the last used composer is another visible one", (t) => {
+  const h = setupDom(t);
+  h.otherEditor.focus();
+  h.otherEditor.blur();
+  h.setState("transcribing");
+  const ev = h.key("keydown", "Enter", h.document.body);
+  assert.equal(ev.defaultPrevented, false);
+  assert.deepEqual(h.events, []);
 });

@@ -1,8 +1,9 @@
 // Управление диктовкой через удержание Space (в поле ввода и вне фокуса в чате).
 
+import { COMPOSER_EDITOR_SELECTOR } from "./composer-insert.ts";
+
 export const SPACE_HOLD_MS = 300;
 export const COMPOSER_ROOT_SELECTOR = "[data-app-composer], [data-promptbox]";
-export const EDITOR_FIELD_SELECTOR = '[contenteditable="true"], textarea';
 // Пробел на этих элементах — их собственное действие (клик, раскрытие, прокрутка, ввод).
 export const INTERACTIVE_SELECTOR = [
   "input", "textarea", "select", "button", "a[href]", "summary", "audio", "video", "label",
@@ -114,14 +115,16 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
   };
 
   const resolveUnfocusedComposerRoot = (): HTMLElement | null => {
-    if (lastActiveRoot && isElementVisible(lastActiveRoot, win) && host.canDictateInto(lastActiveRoot, true)) {
-      return lastActiveRoot;
-    }
-    // Нет однозначного композера открытого треда — ничего не делаем.
-    const roots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
-      isElementVisible(el, win) && host.canDictateInto(el, true),
+    // Без фокуса пишем, только если на экране ровно один привязанный композер,
+    // он относится к открытому треду и последним человек работал не в другом композере.
+    // Иначе (сплит, соседний чат) цель неоднозначна — ничего не делаем.
+    const bound = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
+      isElementVisible(el, win) && host.canDictateInto(el, false),
     );
-    return roots.length === 1 ? roots[0]! : null;
+    if (bound.length !== 1) return null;
+    const root = bound[0]!;
+    if (lastActiveRoot && lastActiveRoot !== root && isElementVisible(lastActiveRoot, win)) return null;
+    return host.canDictateInto(root, true) ? root : null;
   };
 
   const flushTap = () => {
@@ -273,7 +276,9 @@ export function mountSpaceHoldDictation(host: SpaceDictationHost): SpaceDictatio
     const target = event.target && typeof (event.target as Element).closest === "function"
       ? (event.target as Element)
       : null;
-    const editor = target?.closest<HTMLElement>(EDITOR_FIELD_SELECTOR) ?? null;
+    // Только поле ввода внутри [data-promptbox]: другие поля в обёртке композера
+    // (баннеры плагинов) проверяются ниже как обычные интерактивные элементы.
+    const editor = target?.closest<HTMLElement>(COMPOSER_EDITOR_SELECTOR) ?? null;
     const editorRoot = findComposerRoot(editor);
 
     let root: HTMLElement | null = null;

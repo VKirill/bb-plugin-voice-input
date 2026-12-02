@@ -10,6 +10,8 @@ function setupDom(
     holdSpaceAnywhere?: boolean;
     spaceEnterSend?: boolean;
     holdDelayMs?: number;
+    /** The second composer is a bound composer of another thread (split view). */
+    sideBound?: boolean;
   } = {},
 ) {
   const dom = new JSDOM(
@@ -21,6 +23,7 @@ function setupDom(
       <div id="tab" role="tab" tabindex="0">Files</div>
       <div id="note" contenteditable="true">Notes</div>
       <div data-app-composer>
+        <textarea id="banner-field"></textarea>
         <div data-promptbox>
           <textarea id="editor"></textarea>
         </div>
@@ -42,8 +45,9 @@ function setupDom(
   const queuedRoot = document.getElementById("queued-composer") as HTMLElement;
   const queuedEditor = document.getElementById("queued-editor") as HTMLTextAreaElement;
   const interactive = ["link", "summary", "tab", "note"].map((id) => document.getElementById(id) as HTMLElement);
+  const bannerField = document.getElementById("banner-field") as HTMLTextAreaElement;
 
-  for (const el of [composerRoot, editor, searchInput, sidebarBtn, queuedRoot, queuedEditor, ...interactive]) {
+  for (const el of [composerRoot, editor, searchInput, sidebarBtn, queuedRoot, queuedEditor, bannerField, ...interactive]) {
     el.getClientRects = () => [{ width: 100, height: 30 } as DOMRect] as unknown as DOMRectList;
   }
 
@@ -67,7 +71,9 @@ function setupDom(
     holdSpaceAnywhere: () => holdAnywhere,
     spaceEnterSend: () => spaceEnterSend,
     // Привязан к SDK-композеру только основной композер треда, не редактор очереди.
-    canDictateInto: (root) => root === composerRoot,
+    // A bound composer of another thread can take focused dictation, never unfocused.
+    canDictateInto: (root, unfocused) =>
+      root === composerRoot || (options.sideBound === true && root === queuedRoot && !unfocused),
     getSessionState: () => state,
     startRecording: async () => {
       events.push("start");
@@ -125,6 +131,7 @@ function setupDom(
     sidebarBtn,
     composerRoot,
     queuedEditor,
+    bannerField,
     interactive,
     events,
     controller,
@@ -357,4 +364,34 @@ test("a fresh Space press while a hold lost its keyup finishes the recording ins
   assert.deepEqual(h.events, ["start", "stop:draft"]);
   h.key("keyup", " ");
   assert.deepEqual(h.events, ["start", "stop:draft"]);
+});
+
+test("unfocused Space does nothing while two bound composers are visible (split view)", async (t) => {
+  const h = setupDom(t, { holdDelayMs: 20, holdSpaceAnywhere: true, sideBound: true });
+  const down = h.key("keydown", " ", h.document.body);
+  assert.equal(down.defaultPrevented, false);
+  await new Promise((r) => setTimeout(r, 35));
+  h.key("keyup", " ", h.document.body);
+  assert.deepEqual(h.events, []);
+});
+
+test("unfocused Space does nothing when the last used composer is another visible one", async (t) => {
+  const h = setupDom(t, { holdDelayMs: 20, holdSpaceAnywhere: true });
+  // The user worked in the queued-message editor, then clicked the message list.
+  h.queuedEditor.focus();
+  h.queuedEditor.blur();
+  const down = h.key("keydown", " ", h.document.body);
+  assert.equal(down.defaultPrevented, false);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.deepEqual(h.events, []);
+});
+
+test("Space in a field of the composer banner (outside the promptbox) types normally", async (t) => {
+  const h = setupDom(t, { holdDelayMs: 20, holdSpaceAnywhere: true });
+  h.bannerField.focus();
+  const down = h.key("keydown", " ", h.bannerField);
+  assert.equal(down.defaultPrevented, false);
+  await new Promise((r) => setTimeout(r, 35));
+  h.key("keyup", " ", h.bannerField);
+  assert.deepEqual(h.events, []);
 });

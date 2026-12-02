@@ -379,3 +379,64 @@ test("Enter during transcription does not promise a send when no composer was ca
   inflight.resolve({ ok: false, text: "", error: null });
   await job;
 });
+
+test("a forced send that cannot happen still leaves the fragment available to Improve", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  Object.assign(window, { location: { pathname: "/threads/thr_track", search: "", hash: "" } });
+  publishDictationSettings({ aiPassEnabled: true, aiPassTrigger: "manual", aiPassMode: "terms" });
+  t.after(() => {
+    resetDictationSettings();
+    manualImprovement.dispose();
+  });
+
+  let draft = { text: "Prefix.", mentions: [], attachments: [] as any[] };
+  const sent: string[] = [];
+  const composer = {
+    key: "composer-track",
+    scope: { kind: "thread", threadId: "thr_track" },
+    selection: null,
+    get draft() { return draft; },
+    isSubmitting: false,
+    isSubmittingBlocked: false,
+    replace(next: any) { draft = typeof next === "function" ? next(draft) : next; },
+    async submit() { sent.push(draft.text); },
+  } as unknown as PluginComposerApi;
+  manualImprovement.register(composer);
+
+  session.setTranscribeFn(async () => ({ ok: true, text: "готово", error: null }));
+  await session.startRecording({ kind: "thread", threadId: "thr_track" }, composer);
+  // The person edits the draft during recording, so the forced send must not happen.
+  draft = { ...draft, text: "Prefix changed." };
+  recorders[0]!.emit("WEBM");
+  advance();
+  await session.stopAndTranscribe({ forceSend: true });
+  assert.deepEqual(sent, []);
+  assert.equal(draft.text, "Prefix changed. готово");
+  assert.ok(manualImprovement.get("composer-track"), "the inserted fragment is tracked for Improve");
+});
+
+test("the draft text is sent to the server only when the draft context is enabled", async (t) => {
+  const { session, recorders, payloads, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  t.after(resetDictationSettings);
+  const target = { kind: "thread" as const, threadId: "thr_draft", promptContext: "secret draft before cursor" };
+  const record = async () => {
+    await session.startRecording(target);
+    recorders.at(-1)!.emit("WEBM");
+    advance();
+    await session.stopAndTranscribe();
+    return payloads.at(-1)!;
+  };
+
+  for (const settings of [
+    {},
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true, aiPassContextDraft: false },
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true },
+  ]) {
+    publishDictationSettings(settings);
+    assert.equal((await record()).prompt ?? null, null, JSON.stringify(settings));
+  }
+
+  publishDictationSettings({ aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true });
+  assert.equal((await record()).prompt, "secret draft before cursor");
+});

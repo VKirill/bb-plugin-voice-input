@@ -153,34 +153,44 @@ export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarge
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
     const projectThreadMatch = /\/projects\/([^/]+)\/threads\/([^/]+)/.exec(pathname);
-    if (projectThreadMatch) {
-      // Проект из адреса относится только к треду из адреса.
-      if (!threadId) threadId = projectThreadMatch[2];
-      if (!projectId && threadId === projectThreadMatch[2]) projectId = projectThreadMatch[1];
-    } else if (!threadId) {
-      const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
-      if (threadMatch) {
-        threadId = threadMatch[1];
+    if (composer) {
+      // Цель задаёт сам композер; проект из адреса берём, только если это тот же тред.
+      if (composer.scope.kind === "thread" && projectThreadMatch && threadId === projectThreadMatch[2]) {
+        projectId = projectThreadMatch[1];
       }
-    }
+    } else {
+      // Без композера — как раньше: цель по адресу страницы.
+      if (projectThreadMatch) {
+        projectId = projectThreadMatch[1];
+        threadId = projectThreadMatch[2];
+      } else {
+        const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
+        if (threadMatch) {
+          threadId = threadMatch[1];
+        }
+      }
 
-    if (!threadId && window.location.hash) {
-      const hashMatch = /#(thr_[a-z0-9]+)/.exec(window.location.hash);
-      if (hashMatch) {
-        threadId = hashMatch[1];
+      if (!threadId && window.location.hash) {
+        const hashMatch = /#(thr_[a-z0-9]+)/.exec(window.location.hash);
+        if (hashMatch) {
+          threadId = hashMatch[1];
+        }
       }
     }
   }
 
   let threadTitle = "";
-  try {
-    const headerTitle = document.querySelector("header h1, [data-thread-title]")?.textContent?.trim();
-    if (headerTitle) {
-      threadTitle = headerTitle;
-    } else if (document.title && !document.title.startsWith("bb")) {
-      threadTitle = document.title.split("·")[0]?.trim() || "";
-    }
-  } catch {}
+  // Заголовок страницы относится к треду из адреса, а не к композеру другого треда.
+  if (!composer || composerMatchesRoute(composer)) {
+    try {
+      const headerTitle = document.querySelector("header h1, [data-thread-title]")?.textContent?.trim();
+      if (headerTitle) {
+        threadTitle = headerTitle;
+      } else if (document.title && !document.title.startsWith("bb")) {
+        threadTitle = document.title.split("·")[0]?.trim() || "";
+      }
+    } catch {}
+  }
   threadTitle = threadTitle.slice(0, MAX_THREAD_TITLE_CHARS);
 
   return threadId
@@ -197,6 +207,15 @@ export function toggleVoiceRecording(root?: HTMLElement | null) {
     const target = resolveCurrentVoiceTarget(root);
     void globalVoiceSession.startRecording(target, composer ?? undefined);
   }
+}
+
+/** Старт по горячей клавише: пишем в композер, где стоит фокус (если он привязан). */
+export function startRecordingFromFocus(): Promise<boolean> {
+  rememberComposerCaretFromDocument();
+  const focused = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  const composer = manualImprovement.getComposerForElement(focused);
+  const target = resolveCurrentVoiceTarget();
+  return globalVoiceSession.startRecording(target, composer ?? undefined);
 }
 
 function formatDuration(ms: number): string {
@@ -375,9 +394,11 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     doc: document,
     win: window,
     sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
-    isSessionComposer: (root) => {
+    isBoundComposer: (root) => manualImprovement.getComposerForElement(root) !== null,
+    isSessionComposer: (root, unfocused) => {
       const key = globalVoiceSession.getComposerKey();
-      return key !== null && manualImprovement.getComposerForElement(root)?.key === key;
+      const composer = manualImprovement.getComposerForElement(root);
+      return key !== null && composer?.key === key && (!unfocused || composerMatchesRoute(composer));
     },
     getSessionState: () => globalVoiceSession.getSnapshot().state,
     stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
@@ -396,9 +417,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     if (action === "start") {
       const snapshot = globalVoiceSession.getSnapshot();
       if (snapshot.state === "idle") {
-        rememberComposerCaretFromDocument();
-        const target = resolveCurrentVoiceTarget();
-        void globalVoiceSession.startRecording(target);
+        void startRecordingFromFocus();
       }
     } else if (action === "stop") {
       const snapshot = globalVoiceSession.getSnapshot();

@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { manualImprovement } from "../src/frontend/manual-improvement.ts";
-import { resolveCurrentVoiceTarget } from "../src/frontend/voice-interceptor.ts";
+import { resolveCurrentVoiceTarget, startRecordingFromFocus } from "../src/frontend/voice-interceptor.ts";
+import { globalVoiceSession } from "../src/frontend/global-voice-session.ts";
 
 function composer(key: string, threadId: string, text = ""): PluginComposerApi {
   return {
@@ -87,4 +88,64 @@ test("a very long thread title is clipped to the server limit", (t) => {
   page(t, `<header><h1>${"Very long title ".repeat(60)}</h1></header>`);
   const target = resolveCurrentVoiceTarget();
   assert.ok((target.threadTitle ?? "").length <= 400, `length ${target.threadTitle?.length}`);
+});
+
+test("a focused new-thread composer is not retargeted to the thread in the URL", (t) => {
+  const doc = page(t, `
+    <header><h1>Open thread title</h1></header>
+    <div data-app-composer id="new"><div data-promptbox><div class="tiptap ProseMirror" contenteditable="true" tabindex="0" id="new-editor"></div></div></div>`);
+  const fresh = { ...composer("new", "unused"), scope: { kind: "new-thread", projectId: "proj_new" } } as unknown as PluginComposerApi;
+  manualImprovement.register(fresh);
+  manualImprovement.bindRoot("new", doc.getElementById("new"));
+  (doc.getElementById("new-editor") as HTMLElement).focus();
+
+  const target = resolveCurrentVoiceTarget();
+  assert.equal(target.kind, "new-thread");
+  assert.equal(target.threadId, undefined);
+  assert.equal(target.projectId, "proj_new");
+  assert.equal(target.threadTitle, "");
+});
+
+test("a focused composer of another thread takes neither the URL project nor the page title", (t) => {
+  const doc = page(t, `
+    <header><h1>Open thread title</h1></header>
+    <div data-app-composer id="side"><div data-promptbox><div class="tiptap ProseMirror" contenteditable="true" tabindex="0" id="side-editor"></div></div></div>`);
+  manualImprovement.register(composer("side", "thr_side"));
+  manualImprovement.bindRoot("side", doc.getElementById("side"));
+  (doc.getElementById("side-editor") as HTMLElement).focus();
+
+  const target = resolveCurrentVoiceTarget();
+  assert.equal(target.threadId, "thr_side");
+  assert.equal(target.projectId, undefined);
+  assert.equal(target.threadTitle, "");
+});
+
+test("the composer of the URL thread still gets the URL project and the page title", (t) => {
+  const doc = page(t, `
+    <header><h1>Open thread title</h1></header>
+    <div data-app-composer id="main"><div data-promptbox><div class="tiptap ProseMirror" contenteditable="true" tabindex="0" id="main-editor"></div></div></div>`);
+  manualImprovement.register(composer("main", "thr_open"));
+  manualImprovement.bindRoot("main", doc.getElementById("main"));
+  (doc.getElementById("main-editor") as HTMLElement).focus();
+
+  const target = resolveCurrentVoiceTarget();
+  assert.equal(target.threadId, "thr_open");
+  assert.equal(target.projectId, "proj_1");
+  assert.equal(target.threadTitle, "Open thread title");
+});
+
+test("the hotkey start records into the focused composer", async (t) => {
+  const doc = page(t, `
+    <div data-app-composer id="new"><div data-promptbox><div class="tiptap ProseMirror" contenteditable="true" tabindex="0" id="new-editor"></div></div></div>`);
+  const fresh = { ...composer("new", "unused"), scope: { kind: "new-thread", projectId: "proj_new" } } as unknown as PluginComposerApi;
+  manualImprovement.register(fresh);
+  manualImprovement.bindRoot("new", doc.getElementById("new"));
+  (doc.getElementById("new-editor") as HTMLElement).focus();
+
+  const calls: unknown[][] = [];
+  t.mock.method(globalVoiceSession, "startRecording", async (...args: unknown[]) => { calls.push(args); return true; });
+  await startRecordingFromFocus();
+  assert.equal(calls.length, 1);
+  assert.equal((calls[0]![0] as { kind: string }).kind, "new-thread");
+  assert.equal(calls[0]![1], fresh);
 });

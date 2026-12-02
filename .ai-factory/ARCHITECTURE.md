@@ -51,6 +51,7 @@ bb-plugin-voice-input/
 │   ├── pipeline.ts            # SERVICES (network, shared by server and machine): recognition and post-processing orchestration
 │   ├── cloud.ts               #   HTTP calls to OpenAI-compatible APIs and Google Gemini
 │   ├── ai-pass.ts             #   HTTP call for the AI pass
+│   ├── thread-context.ts      #   thread context for the AI pass from the BB SDK (server.ts only)
 │   │
 │   ├── paths.ts               # MACHINE INFRASTRUCTURE (node:fs, processes) — host.ts only
 │   ├── secret-store.ts        #   secrets.json with mode 0600
@@ -65,6 +66,8 @@ bb-plugin-voice-input/
 │       ├── global-voice-session.ts   # the single recording session on the page
 │       ├── composer-insert.ts, composer-delivery.ts
 │       ├── manual-improvement.ts, improvement-actions.tsx
+│       ├── session-keys.ts           # Enter/Escape during an active recording (opt-in)
+│       ├── space-hold.ts             # hold Space to dictate (opt-in)
 │       └── dictation-behavior.ts, dictation-settings.ts, words.ts
 ├── components/ui/, lib/, hooks/      # shadcn components and UI utilities (@/* alias)
 ├── python/                    # local engines: voiced.py (daemon), engines.py, download.py

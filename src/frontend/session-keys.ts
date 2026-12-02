@@ -11,8 +11,10 @@ export interface ActiveSessionKeysHost {
   doc: Document;
   win: Window;
   sendOnEnterDuringTranscription: () => boolean;
-  /** Корень композера принадлежит текущей сессии диктовки. */
-  isSessionComposer: (root: HTMLElement) => boolean;
+  /** Корень привязан к SDK-композеру (не редактор очереди или правки сообщения). */
+  isBoundComposer: (root: HTMLElement) => boolean;
+  /** Корень принадлежит текущей сессии диктовки; без фокуса — ещё и открытому треду. */
+  isSessionComposer: (root: HTMLElement, unfocused: boolean) => boolean;
   getSessionState: () => "idle" | "recording" | "transcribing" | "error";
   stopRecording: (options?: { forceSend?: boolean }) => Promise<void> | void;
   requestSendAfterTranscription: () => boolean;
@@ -68,13 +70,15 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
   };
 
   const resolveUnfocusedComposerRoot = (): HTMLElement | null => {
-    if (lastActiveRoot && isElementVisible(lastActiveRoot, win) && host.isSessionComposer(lastActiveRoot)) {
-      return lastActiveRoot;
-    }
-    const roots = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
-      isElementVisible(el, win) && host.isSessionComposer(el),
+    // Без фокуса действуем, только если на экране ровно один привязанный композер,
+    // это композер сессии в открытом треде и последним использовался не другой композер.
+    const bound = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-composer]")).filter((el) =>
+      isElementVisible(el, win) && host.isBoundComposer(el),
     );
-    return roots.length === 1 ? roots[0]! : null;
+    if (bound.length !== 1) return null;
+    const root = bound[0]!;
+    if (lastActiveRoot && lastActiveRoot !== root && isElementVisible(lastActiveRoot, win)) return null;
+    return host.isSessionComposer(root, true) ? root : null;
   };
 
   const settleRefocus = () => {
@@ -118,7 +122,7 @@ export function mountActiveSessionKeys(host: ActiveSessionKeysHost): ActiveSessi
     // плашка записи и чужие поля сохраняют своё поведение.
     const editor = target.closest<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
     const root = findComposerRoot(editor);
-    return root && host.isSessionComposer(root) ? root : null;
+    return root && host.isSessionComposer(root, false) ? root : null;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {

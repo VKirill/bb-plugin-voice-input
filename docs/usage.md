@@ -118,7 +118,7 @@ The `aiPassThreadContext` setting (off by default) gives the model background ab
 | `aiPassContextMessages` | `6` | previews of the last 0–20 thread messages, up to 400 characters each and 2400 in total; `0` sends none |
 | `aiPassContextDraft` | `true` | the draft before the cursor, up to 800 characters |
 
-The context is passed to the model as read-only data, not as instructions. It is not written to the recognition history. When the setting is off, the browser does not send the thread title, thread or project to the BB server either.
+The context is passed to the model as read-only data, not as instructions. It is not written to the recognition history. When the setting is off, the browser does not send the thread title, thread, project or draft text to the BB server either.
 
 If the optional AI pass fails, the text after ordinary cleanup is kept.
 

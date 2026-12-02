@@ -22,7 +22,7 @@ import {
   type ComposerDestination,
 } from "./composer-delivery.ts";
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
-import { getDictationSettings, isAiPassThreadContextEnabled, manualEditingEnabled } from "./dictation-settings.ts";
+import { getDictationSettings, isAiPassContextDraftEnabled, isAiPassThreadContextEnabled, manualEditingEnabled } from "./dictation-settings.ts";
 
 export type VoiceRecordingState = "idle" | "recording" | "transcribing" | "error";
 
@@ -536,7 +536,9 @@ export class GlobalVoiceSession {
         audioBase64,
         mimeType: this.mimeType,
         filename: `recording.${ext}`,
-        prompt: currentTarget?.promptContext ?? null,
+        // Черновик нужен только контексту ИИ-редактуры: подсказку распознаванию машина
+        // строит из словаря, а не из этого поля.
+        prompt: isAiPassContextDraftEnabled() ? currentTarget?.promptContext ?? null : null,
         // Поля треда нужны только контексту ИИ-редактуры; без него их не отправляем.
         ...(isAiPassThreadContextEnabled() ? threadContextFields(currentTarget) : {}),
         uiLanguage: frontendLanguage(),
@@ -666,7 +668,7 @@ export class GlobalVoiceSession {
       const offset = currentComposerRoute() === destination.route
         ? resolveComposerInsertOffset(destination.composer.draft.text.length) : null;
       const delivered = await deliverToComposer(destination, text, rawText,
-        { offset, autoSend, track: !forceSend && manualEditingEnabled(), isCurrent, canAutoSend: () => {
+        { offset, autoSend, track: manualEditingEnabled(), isCurrent, canAutoSend: () => {
           if (forceSend) return true;
           const settings = getDictationSettings();
           return settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled &&
