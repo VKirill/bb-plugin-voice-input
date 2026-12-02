@@ -1,7 +1,7 @@
 # BB Voice Input — Base Project Rules
 
 > [!NOTE]
-> Conventions auto-detected from the codebase (version 0.2.23). Edit as needed.
+> Conventions auto-detected from the codebase (version 0.2.24). Edit as needed.
 
 ## Naming Conventions
 

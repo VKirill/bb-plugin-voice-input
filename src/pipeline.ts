@@ -3,6 +3,7 @@
 // нужна, поэтому при ключе на сервере облачная диктовка работает, даже когда
 // выбранная машина выключена.
 import type { EngineId, VoiceConfig } from "./contract.ts";
+import type { AiPassContext } from "./ai-pass-prompts.ts";
 import { resolveAiPassKey, resolveProviderKey } from "./key-resolution.ts";
 import { buildRecognitionPrompt, parseVocabulary } from "./vocabulary.ts";
 import { cleanupText } from "./cleanup.ts";
@@ -87,6 +88,7 @@ export async function postprocess(
   config: VoiceConfig,
   log: (message: string) => void,
   requireAiPass = false,
+  context?: AiPassContext,
 ): Promise<string> {
   const aiPassKey = resolveAiPassKey(config).key;
   if (requireAiPass && (!config.aiPass.enabled || !config.aiPass.model.trim() || !aiPassKey.trim())) {
@@ -117,7 +119,8 @@ export async function postprocess(
         timeoutMs: AI_PASS_TIMEOUT_MS,
         mode: config.aiPass.mode,
         prompt: config.aiPass.prompt,
-        uiLanguage: config.uiLanguage,
+        uiLanguage: config.aiPass.enabled ? config.uiLanguage : undefined,
+        context: config.aiPass.threadContext ? context : undefined,
       });
       // Пословная защита нужна только строгому режиму: иначе она отменяет редактуру.
       text = intent ? corrected : guardAiPass(text, corrected, entries);
@@ -134,7 +137,12 @@ export async function postprocess(
  * Сырой текст → готовый: защита от повтора подсказки на тишине, правила,
  * ИИ-проход. Пустой результат — это «речи нет», а не пустая вставка.
  */
-export async function finishTranscript(rawText: string, hint: string | null, config: VoiceConfig): Promise<string> {
+export async function finishTranscript(
+  rawText: string,
+  hint: string | null,
+  config: VoiceConfig,
+  context?: AiPassContext,
+): Promise<string> {
   let raw = rawText;
   // Защита от галлюцинаций Whisper при тишине на записи:
   // если модель просто повторила подсказку словаря
@@ -145,7 +153,7 @@ export async function finishTranscript(rawText: string, hint: string | null, con
       raw = "";
     }
   }
-  const text = await postprocess(raw, config, () => {});
+  const text = await postprocess(raw, config, () => {}, false, context);
   if (!text.trim()) {
     throw new Error(dictionary(config.uiLanguage).system.noSpeech);
   }

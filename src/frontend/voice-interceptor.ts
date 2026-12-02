@@ -3,8 +3,12 @@
 // 2. Отображает аккуратную панель записи с живой анимацией звуковой волны в поле ввода.
 // 3. Следует за пользователем при переходах между чатами без бесконечных циклов DOM и просадок FPS.
 
-import { rememberComposerCaretFromDocument } from "./composer-insert.ts";
+import { COMPOSER_EDITOR_SELECTOR, getComposerCaretOffset, rememberComposerCaretFromDocument } from "./composer-insert.ts";
 import { globalVoiceSession, type VoiceTarget } from "./global-voice-session.ts";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { manualImprovement } from "./manual-improvement.ts";
+import { mountActiveSessionKeys } from "./session-keys.ts";
+import { mountSpaceHoldDictation } from "./space-hold.ts";
 import {
   DICTATION_BEHAVIOR_EVENT,
   dictationBehaviorFromSettings,
@@ -103,66 +107,115 @@ export function findVoiceButton(target: EventTarget | null): HTMLElement | null 
   return null;
 }
 
-export function resolveCurrentVoiceTarget(): VoiceTarget {
+// Сервер принимает заголовок до 500 символов; контекст треда обрезает его до 400.
+const MAX_THREAD_TITLE_CHARS = 400;
+
+function routeThreadId(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  return /\/threads\/([^/?#]+)/.exec(window.location.pathname)?.[1]
+    ?? /#(thr_[a-z0-9]+)/.exec(window.location.hash ?? "")?.[1];
+}
+
+/** Композер относится к открытому сейчас треду (или к новому треду вне треда). */
+function composerMatchesRoute(composer: PluginComposerApi): boolean {
+  const threadId = routeThreadId();
+  return composer.scope.kind === "thread" ? composer.scope.threadId === threadId : !threadId;
+}
+
+export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarget {
+  const anchor = root ?? (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null);
+  const composer = manualImprovement.getComposerForElement(anchor);
   let promptContext: string | undefined;
   try {
-    const editor = document.querySelector(
-      '[data-promptbox] .tiptap.ProseMirror, [data-promptbox] textarea, [data-promptbox] [contenteditable="true"]',
-    );
-    if (editor?.textContent) {
-      promptContext = editor.textContent.slice(0, 500);
+    // Поле ввода ищем только внутри композера цели (или первого композера страницы,
+    // как раньше): посторонние textarea и редакторы на странице не читаем.
+    const composerRoot = anchor?.closest?.<HTMLElement>("[data-app-composer], [data-promptbox]") ?? null;
+    const scopeRoot = composerRoot?.closest<HTMLElement>("[data-app-composer]") ?? composerRoot
+      ?? (typeof document !== "undefined" ? document : null);
+    const editor = scopeRoot?.querySelector<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
+    if (composer) {
+      const full = composer.draft.text;
+      const caret = editor ? getComposerCaretOffset(editor) : null;
+      const before = caret !== null ? full.slice(0, caret) : full;
+      if (before.trim()) promptContext = before.slice(-800);
+    } else if (editor?.textContent) {
+      promptContext = editor.textContent.slice(-800);
     }
   } catch {}
 
   const originPath = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : "/";
 
-  let projectId: string | undefined;
-  let threadId: string | undefined;
+  let projectId: string | undefined =
+    composer?.scope.kind === "new-thread" && composer.scope.projectId ? composer.scope.projectId : undefined;
+  let threadId: string | undefined =
+    composer?.scope.kind === "thread" ? composer.scope.threadId : undefined;
 
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
     const projectThreadMatch = /\/projects\/([^/]+)\/threads\/([^/]+)/.exec(pathname);
-    if (projectThreadMatch) {
-      projectId = projectThreadMatch[1];
-      threadId = projectThreadMatch[2];
-    } else {
-      const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
-      if (threadMatch) {
-        threadId = threadMatch[1];
+    if (composer) {
+      // Цель задаёт сам композер; проект из адреса берём, только если это тот же тред.
+      if (composer.scope.kind === "thread" && projectThreadMatch && threadId === projectThreadMatch[2]) {
+        projectId = projectThreadMatch[1];
       }
-    }
+    } else {
+      // Без композера — как раньше: цель по адресу страницы.
+      if (projectThreadMatch) {
+        projectId = projectThreadMatch[1];
+        threadId = projectThreadMatch[2];
+      } else {
+        const threadMatch = /\/threads\/([^/]+)/.exec(pathname);
+        if (threadMatch) {
+          threadId = threadMatch[1];
+        }
+      }
 
-    if (!threadId && window.location.hash) {
-      const hashMatch = /#(thr_[a-z0-9]+)/.exec(window.location.hash);
-      if (hashMatch) {
-        threadId = hashMatch[1];
+      if (!threadId && window.location.hash) {
+        const hashMatch = /#(thr_[a-z0-9]+)/.exec(window.location.hash);
+        if (hashMatch) {
+          threadId = hashMatch[1];
+        }
       }
     }
   }
 
   let threadTitle = "";
-  try {
-    const headerTitle = document.querySelector("header h1, [data-thread-title]")?.textContent?.trim();
-    if (headerTitle) {
-      threadTitle = headerTitle;
-    } else if (document.title && !document.title.startsWith("bb")) {
-      threadTitle = document.title.split("·")[0]?.trim() || "";
-    }
-  } catch {}
+  // Заголовок страницы относится к треду из адреса, а не к композеру другого треда.
+  if (!composer || composerMatchesRoute(composer)) {
+    try {
+      const headerTitle = document.querySelector("header h1, [data-thread-title]")?.textContent?.trim();
+      if (headerTitle) {
+        threadTitle = headerTitle;
+      } else if (document.title && !document.title.startsWith("bb")) {
+        threadTitle = document.title.split("·")[0]?.trim() || "";
+      }
+    } catch {}
+  }
+  threadTitle = threadTitle.slice(0, MAX_THREAD_TITLE_CHARS);
 
   return threadId
     ? { kind: "thread", threadId, projectId, originPath, threadTitle, promptContext }
-    : { kind: "new-thread", originPath, threadTitle: "", promptContext };
+    : { kind: "new-thread", projectId, originPath, threadTitle: "", promptContext };
 }
 
-export function toggleVoiceRecording() {
+export function toggleVoiceRecording(root?: HTMLElement | null) {
   const snapshot = globalVoiceSession.getSnapshot();
   if (snapshot.state === "recording") {
     void globalVoiceSession.stopAndTranscribe();
   } else if (snapshot.state === "idle") {
-    const target = resolveCurrentVoiceTarget();
-    void globalVoiceSession.startRecording(target);
+    const composer = manualImprovement.getComposerForElement(root ?? null);
+    const target = resolveCurrentVoiceTarget(root);
+    void globalVoiceSession.startRecording(target, composer ?? undefined);
   }
+}
+
+/** Старт по горячей клавише: пишем в композер, где стоит фокус (если он привязан). */
+export function startRecordingFromFocus(): Promise<boolean> {
+  rememberComposerCaretFromDocument();
+  const focused = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  const composer = manualImprovement.getComposerForElement(focused);
+  const target = resolveCurrentVoiceTarget();
+  return globalVoiceSession.startRecording(target, composer ?? undefined);
 }
 
 function formatDuration(ms: number): string {
@@ -267,17 +320,18 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     lastTriggerTime = now;
 
     rememberComposerCaretFromDocument();
-    toggleVoiceRecording();
+    toggleVoiceRecording(micButton);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target && findVoiceButton(event.target)) {
+    const micButton = event.target ? findVoiceButton(event.target) : null;
+    if (micButton) {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
         rememberComposerCaretFromDocument();
-        toggleVoiceRecording();
+        toggleVoiceRecording(micButton);
         return;
       }
     }
@@ -286,10 +340,74 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const hotkeyPlatform = detectHotkeyPlatform();
   let hotkeyConfig: VoiceHotkeyConfig = readPublishedHotkeyConfig();
+  let currentBehavior: DictationBehavior = readDictationBehavior();
+  globalVoiceSession.setBehavior(currentBehavior);
   let pttState: PttState = createPttState();
   let pttTimer: number | null = null;
+
+  const focusComposer = (root: HTMLElement) => {
+    const composer = manualImprovement.getComposerForElement(root);
+    if (composer && typeof (composer as { focus?: () => void }).focus === "function") {
+      (composer as { focus: () => void }).focus();
+      return;
+    }
+    root.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+  };
+
+  // Удержание Пробела монтируется первым: Enter во время удержания обрабатывает оно
+  // (spaceEnterSend), а не общий обработчик Enter во время сессии.
+  const spaceDictation = mountSpaceHoldDictation({
+    doc: document,
+    win: window,
+    holdSpaceEnabled: () => currentBehavior.holdSpace,
+    holdSpaceAnywhere: () => currentBehavior.holdSpaceAnywhere,
+    holdDelayMs: () => currentBehavior.spaceHoldDelayMs,
+    spaceEnterSend: () => currentBehavior.spaceEnterSend,
+    canDictateInto: (root, unfocused) => {
+      const composer = manualImprovement.getComposerForElement(root);
+      return Boolean(composer && (!unfocused || composerMatchesRoute(composer)));
+    },
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    startRecording: async (root) => {
+      rememberComposerCaretFromDocument();
+      const composer = manualImprovement.getComposerForElement(root);
+      const target = resolveCurrentVoiceTarget(root);
+      return await globalVoiceSession.startRecording(target, composer ?? undefined);
+    },
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
+    insertSpace: (root) => {
+      try {
+        const composer = manualImprovement.getComposerForElement(root);
+        if (composer) {
+          composer.insert(" ");
+          return;
+        }
+      } catch {}
+      try {
+        document.execCommand("insertText", false, " ");
+      } catch {}
+    },
+    focusComposer,
+  });
+  const sessionKeys = mountActiveSessionKeys({
+    doc: document,
+    win: window,
+    sendOnEnterDuringTranscription: () => currentBehavior.sendOnEnterDuringTranscription,
+    isBoundComposer: (root) => manualImprovement.getComposerForElement(root) !== null,
+    isSessionComposer: (root, unfocused) => {
+      const key = globalVoiceSession.getComposerKey();
+      const composer = manualImprovement.getComposerForElement(root);
+      return key !== null && composer?.key === key && (!unfocused || composerMatchesRoute(composer));
+    },
+    getSessionState: () => globalVoiceSession.getSnapshot().state,
+    stopRecording: (opts) => globalVoiceSession.stopAndTranscribe(opts),
+    requestSendAfterTranscription: () => globalVoiceSession.requestSendAfterTranscription(),
+    cancelRecording: () => globalVoiceSession.cancelRecording(),
+    focusComposer,
+  });
   // Пока клавишу держат, человек сам решает, когда закончить: тишина не в счёт.
-  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding");
+  globalVoiceSession.setAutoStopSuppressor(() => pttState.mode === "holding" || spaceDictation.isHolding());
 
   const applyPttAction = (action: "start" | "stop" | "cancel" | "none") => {
     if (action === "cancel") {
@@ -299,9 +417,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     if (action === "start") {
       const snapshot = globalVoiceSession.getSnapshot();
       if (snapshot.state === "idle") {
-        rememberComposerCaretFromDocument();
-        const target = resolveCurrentVoiceTarget();
-        void globalVoiceSession.startRecording(target);
+        void startRecordingFromFocus();
       }
     } else if (action === "stop") {
       const snapshot = globalVoiceSession.getSnapshot();
@@ -405,7 +521,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   const onBehaviorConfig = (event: Event) => {
     const detail = (event as CustomEvent<DictationBehavior>).detail;
-    globalVoiceSession.setBehavior(detail && typeof detail === "object" ? detail : readDictationBehavior());
+    currentBehavior = detail && typeof detail === "object" ? detail : readDictationBehavior();
+    globalVoiceSession.setBehavior(currentBehavior);
   };
 
   const onSelectionChange = () => {
@@ -671,6 +788,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       cancelBtn.setAttribute("aria-label", words().voice.cancelRecording);
     }
 
+    const transcribingLabel = snapshot.sendingPending ? words().voice.transcribingAndSending : words().voice.transcribing;
+
     // Обновляем состояние кнопки подтверждения / спиннера
     if (confirmBtnElement) {
       if (isTranscribing) {
@@ -678,8 +797,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         confirmBtnElement.style.opacity = "0.75";
         confirmBtnElement.style.cursor = "default";
         confirmBtnElement.innerHTML = SPINNER_SVG;
-        confirmBtnElement.title = words().voice.transcribing;
-        confirmBtnElement.setAttribute("aria-label", words().voice.transcribing);
+        confirmBtnElement.title = transcribingLabel;
+        confirmBtnElement.setAttribute("aria-label", transcribingLabel);
       } else {
         confirmBtnElement.disabled = false;
         confirmBtnElement.style.opacity = "1";
@@ -692,7 +811,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
     // Обновляем таймер при необходимости
     if (timerElement) {
-      const nextText = isTranscribing ? words().voice.transcribing : formatDuration(globalVoiceSession.getDurationMs());
+      const nextText = isTranscribing ? transcribingLabel : formatDuration(globalVoiceSession.getDurationMs());
       if (timerElement.textContent !== nextText) {
         timerElement.textContent = nextText;
       }
@@ -823,15 +942,18 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   let lastSessionState: string = "idle";
   let lastTargetId: string = "";
+  let lastSendingPending = false;
 
   const onSessionChange = () => {
     const snapshot = globalVoiceSession.getSnapshot();
     const targetId = `${snapshot.target?.kind}:${snapshot.target?.threadId ?? ""}:${snapshot.target?.threadTitle ?? ""}`;
+    const sendingPending = snapshot.sendingPending === true;
 
     // Запускаем пересчёт DOM только при смене статуса сессии или целевого чата
-    if (snapshot.state !== lastSessionState || targetId !== lastTargetId) {
+    if (snapshot.state !== lastSessionState || targetId !== lastTargetId || sendingPending !== lastSendingPending) {
       lastSessionState = snapshot.state;
       lastTargetId = targetId;
+      lastSendingPending = sendingPending;
 
       if (snapshot.state !== "idle") {
         if (syncIntervalId === null) {
@@ -848,6 +970,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         }
       }
       syncBarPosition();
+      sessionKeys.notifySessionStateChanged();
+      spaceDictation.notifySessionStateChanged();
     }
   };
 
@@ -895,6 +1019,8 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     window.removeEventListener(HOTKEY_EVENT, onHotkeyConfig);
     window.removeEventListener(DICTATION_BEHAVIOR_EVENT, onBehaviorConfig);
     window.removeEventListener("blur", onWindowBlur);
+    sessionKeys.dispose();
+    spaceDictation.dispose();
     clearPttTimer();
 
     document.removeEventListener("pointerdown", handleMicTrigger, { capture: true });

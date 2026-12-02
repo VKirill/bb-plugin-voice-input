@@ -5,11 +5,21 @@
 export interface DictationBehavior {
   autoSend: boolean;
   silenceStopSeconds: number;
+  sendOnEnterDuringTranscription: boolean;
+  holdSpace: boolean;
+  holdSpaceAnywhere: boolean;
+  spaceHoldDelayMs: number;
+  spaceEnterSend: boolean;
 }
 
 export const DEFAULT_DICTATION_BEHAVIOR: DictationBehavior = {
   autoSend: false,
   silenceStopSeconds: 0,
+  sendOnEnterDuringTranscription: false,
+  holdSpace: false,
+  holdSpaceAnywhere: false,
+  spaceHoldDelayMs: 300,
+  spaceEnterSend: false,
 };
 
 export const DICTATION_BEHAVIOR_STORAGE_KEY = "bb.voice-input.dictation-behavior";
@@ -17,9 +27,18 @@ export const DICTATION_BEHAVIOR_EVENT = "bb-voice-input:dictation-behavior";
 
 export function dictationBehaviorFromSettings(settings: Record<string, unknown>): DictationBehavior {
   const seconds = Number(settings.silenceStopSeconds);
+  const rawDelay = Number(settings.spaceHoldDelayMs);
+  const spaceHoldDelayMs = Number.isFinite(rawDelay) && rawDelay >= 150
+    ? Math.min(1000, Math.round(rawDelay))
+    : 300;
   return {
     autoSend: settings.autoSend === true,
     silenceStopSeconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(10, seconds) : 0,
+    sendOnEnterDuringTranscription: settings.sendOnEnterDuringTranscription === true,
+    holdSpace: settings.holdSpace === true,
+    holdSpaceAnywhere: settings.holdSpaceAnywhere === true,
+    spaceHoldDelayMs,
+    spaceEnterSend: settings.spaceEnterSend === true,
   };
 }
 

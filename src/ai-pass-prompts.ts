@@ -2,6 +2,13 @@ export const AI_PASS_MODES = ["terms", "intent"] as const;
 export type AiPassMode = (typeof AI_PASS_MODES)[number];
 export const AI_PASS_PROMPT_LIMIT = 8000;
 
+export type AiPassContext = {
+  project?: string;
+  threadTitle?: string;
+  draftBefore?: string;
+  recentMessages?: { role: "user" | "assistant"; text: string }[];
+};
+
 export const DEFAULT_INTENT_PROMPT = `Edit the dictation to express what the speaker intended, rather than reproduce speech-recognition errors and spoken disfluencies.
 
 Restore product, library, framework and technology names from their pronunciation and the context of the entire dictation. Use established spellings: "fast api" → FastAPI, "next jay ess" → Next.js, "postgres" → PostgreSQL. Vocabulary entries suggest preferred spellings; they are not an exhaustive allowlist. If a name is ambiguous and context is insufficient, preserve the original rather than guess a popular product.

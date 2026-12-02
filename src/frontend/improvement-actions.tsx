@@ -1,21 +1,35 @@
-import React, { useEffect, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MagicWand01Icon } from "@hugeicons/core-free-icons";
 import { useComposer, useRealtime, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { Button } from "../../components/ui/button";
 import { manualImprovement } from "./manual-improvement.ts";
 import { frontendLanguage, subscribeFrontendLanguage, words } from "./words.ts";
-import { getDictationSettings, loadDictationSettings, manualEditingEnabled, subscribeDictationSettings } from "./dictation-settings.ts";
+import { getDictationSettings, isAiPassContextDraftEnabled, isAiPassThreadContextEnabled, loadDictationSettings, manualEditingEnabled, subscribeDictationSettings } from "./dictation-settings.ts";
 
 export async function improveDictation(composer: PluginComposerApi) {
   if (!manualEditingEnabled() || composer.isSubmitting || composer.isSubmittingBlocked) return;
+  const entrySnapshot = manualImprovement.get(composer.key);
   await manualImprovement.improve(composer, async (text) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 40_000);
+    const includeContext = isAiPassThreadContextEnabled();
+    const includeDraft = isAiPassContextDraftEnabled();
+    const draftBefore =
+      includeDraft && entrySnapshot && entrySnapshot.from > 0
+        ? composer.draft.text.slice(0, entrySnapshot.from).slice(-800)
+        : undefined;
+    const contextFields = includeContext
+      ? {
+          ...(composer.scope.kind === "thread" ? { threadId: composer.scope.threadId } : {}),
+          ...(composer.scope.kind === "new-thread" && composer.scope.projectId ? { projectId: composer.scope.projectId } : {}),
+          ...(draftBefore?.trim() ? { draftBefore } : {}),
+        }
+      : {};
     try {
       const response = await fetch("/api/v1/plugins/voice-input/rpc/improveText", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, uiLanguage: frontendLanguage() }), signal: controller.signal,
+        body: JSON.stringify({ text, uiLanguage: frontendLanguage(), ...contextFields }), signal: controller.signal,
       });
       const raw = await response.json();
       const result = raw?.result ?? raw;
@@ -46,9 +60,14 @@ function useImprovement() {
 
 export function ImprovementAction() {
   const { composer, entry, t, enabled } = useImprovement();
-  if (!enabled) return null;
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const root = anchorRef.current?.closest<HTMLElement>("[data-app-composer]") ?? null;
+    return manualImprovement.bindRoot(composer.key, root);
+  }, [composer.key, enabled]);
+  if (!enabled) return <span ref={anchorRef} hidden aria-hidden="true" />;
   return (
-    <span title={t.hint}>
+    <span ref={anchorRef} title={t.hint}>
       <Button type="button" variant="ghost" size="sm" aria-label={t.improve}
         disabled={!entry || entry.status === "busy" || composer.isSubmittingBlocked}
         onClick={() => void improveDictation(composer)}>

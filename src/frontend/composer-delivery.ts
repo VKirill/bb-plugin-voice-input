@@ -13,13 +13,22 @@ export type ComposerDestination = {
 export const currentComposerRoute = () => window.location.pathname + (window.location.search ?? "") + (window.location.hash ?? "");
 const draftSignature = (draft: ComposerDraftSnapshot) => JSON.stringify([draft.text, draft.mentions, draft.attachments]);
 
+export function captureDestinationFromComposer(composer: PluginComposerApi): ComposerDestination {
+  return {
+    composer,
+    key: composer.key,
+    selection: JSON.stringify(composer.selection),
+    draft: draftSignature(composer.draft),
+    route: currentComposerRoute(),
+  };
+}
+
 export function captureComposerDestination(target: { kind: string; threadId?: string }): ComposerDestination | null {
   const candidates = manualImprovement.getComposers().filter((composer) => target.kind === "thread"
     ? composer.scope.kind === "thread" && composer.scope.threadId === target.threadId
     : composer.scope.kind === "new-thread");
   if (candidates.length !== 1) return null;
-  const composer = candidates[0]!;
-  return { composer, key: composer.key, selection: JSON.stringify(composer.selection), draft: draftSignature(composer.draft), route: currentComposerRoute() };
+  return captureDestinationFromComposer(candidates[0]!);
 }
 
 /** Insert through the captured handle; submit only its unchanged, visible draft. */

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { toast } from "sonner";
-import { publishDictationSettings, resetDictationSettings } from "../src/frontend/dictation-settings.ts";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { GlobalVoiceSession, type TranscribeFunction } from "../src/frontend/global-voice-session.ts";
+import { publishDictationSettings, resetDictationSettings } from "../src/frontend/dictation-settings.ts";
+import { manualImprovement } from "../src/frontend/manual-improvement.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -266,4 +268,175 @@ test("a late wake lock is released instead of replacing the next recording's loc
   assert.equal(newReleases, 0);
   session.cancelRecording();
   assert.equal(newReleases, 1);
+});
+
+test("forceSend and requestSendAfterTranscription submit even in intent AI mode, unless cancelled", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  Object.assign(window, { location: { pathname: "/threads/thr_send", search: "", hash: "" } });
+  publishDictationSettings({ aiPassEnabled: true, aiPassTrigger: "automatic", aiPassMode: "intent" });
+  t.after(() => {
+    resetDictationSettings();
+    manualImprovement.dispose();
+  });
+
+  let draft = { text: "Prefix.", mentions: [], attachments: [] as any[] };
+  const sent: string[] = [];
+  const composer = {
+    key: "composer-send",
+    scope: { kind: "thread", threadId: "thr_send" },
+    selection: null,
+    get draft() { return draft; },
+    isSubmitting: false,
+    isSubmittingBlocked: false,
+    replace(next: any) { draft = typeof next === "function" ? next(draft) : next; },
+    async submit() { sent.push(draft.text); draft = { ...draft, text: "" }; },
+  } as unknown as PluginComposerApi;
+  manualImprovement.register(composer);
+
+  // 1) requestSendAfterTranscription armed while transcription is in flight
+  const inflight = deferred<{ ok: boolean; text: string; error: string | null }>();
+  const startedReq = deferred<void>();
+  session.setTranscribeFn(async () => {
+    startedReq.resolve();
+    return await inflight.promise;
+  });
+
+  await session.startRecording({ kind: "thread", threadId: "thr_send" }, composer);
+  recorders[0]!.emit("WEBM-1");
+  advance();
+  const job1 = session.stopAndTranscribe();
+  await startedReq.promise;
+  assert.equal(session.getSnapshot().state, "transcribing");
+  assert.equal(session.requestSendAfterTranscription(), true);
+  assert.equal(session.getSnapshot().sendingPending, true);
+  inflight.resolve({ ok: true, text: "готово", error: null });
+  await job1;
+  assert.deepEqual(sent, ["Prefix. готово"]);
+
+  // 2) explicit forceSend: true (Enter while holding Space)
+  session.setTranscribeFn(async () => ({ ok: true, text: "сразу отправь", error: null }));
+  await session.startRecording({ kind: "thread", threadId: "thr_send" }, composer);
+  recorders[1]!.emit("WEBM-2");
+  advance();
+  await session.stopAndTranscribe({ forceSend: true });
+  assert.deepEqual(sent, ["Prefix. готово", "сразу отправь"]);
+});
+
+test("thread context fields are sent only when thread context actually applies", async (t) => {
+  const { session, recorders, payloads, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  t.after(resetDictationSettings);
+  const target = {
+    kind: "thread" as const,
+    threadId: "thr_ctx",
+    projectId: "proj_ctx",
+    threadTitle: "T".repeat(450),
+    promptContext: "draft before",
+  };
+  const record = async () => {
+    await session.startRecording(target);
+    recorders.at(-1)!.emit("WEBM");
+    advance();
+    await session.stopAndTranscribe();
+    return payloads.at(-1)!;
+  };
+
+  const cases = [
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: false },
+    // terms mode never uses the context, so it must not be sent either
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true },
+    { aiPassEnabled: false, aiPassMode: "intent", aiPassThreadContext: true },
+  ];
+  for (const settings of cases) {
+    publishDictationSettings(settings);
+    const sent = await record();
+    assert.equal(sent.threadTitle, undefined, JSON.stringify(settings));
+    assert.equal(sent.threadId, undefined, JSON.stringify(settings));
+    assert.equal(sent.projectId, undefined, JSON.stringify(settings));
+  }
+
+  publishDictationSettings({ aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true });
+  const sent = await record();
+  assert.equal(sent.threadId, "thr_ctx");
+  assert.equal(sent.projectId, "proj_ctx");
+  assert.ok(sent.threadTitle && sent.threadTitle.length <= 400, `title length ${sent.threadTitle?.length}`);
+});
+
+test("Enter during transcription does not promise a send when no composer was captured", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  const inflight = deferred<{ ok: boolean; text: string; error: string | null }>();
+  const started = deferred<void>();
+  session.setTranscribeFn(async () => { started.resolve(); return await inflight.promise; });
+  await session.startRecording({ kind: "thread", threadId: "thr_none" });
+  recorders[0]!.emit("WEBM");
+  advance();
+  const job = session.stopAndTranscribe();
+  await started.promise;
+  assert.equal(session.getComposerKey(), null);
+  assert.equal(session.requestSendAfterTranscription(), false);
+  assert.notEqual(session.getSnapshot().sendingPending, true);
+  inflight.resolve({ ok: false, text: "", error: null });
+  await job;
+});
+
+test("a forced send that cannot happen still leaves the fragment available to Improve", async (t) => {
+  const { session, recorders, advance } = browser(t);
+  Object.assign(window, { location: { pathname: "/threads/thr_track", search: "", hash: "" } });
+  publishDictationSettings({ aiPassEnabled: true, aiPassTrigger: "manual", aiPassMode: "terms" });
+  t.after(() => {
+    resetDictationSettings();
+    manualImprovement.dispose();
+  });
+
+  let draft = { text: "Prefix.", mentions: [], attachments: [] as any[] };
+  const sent: string[] = [];
+  const composer = {
+    key: "composer-track",
+    scope: { kind: "thread", threadId: "thr_track" },
+    selection: null,
+    get draft() { return draft; },
+    isSubmitting: false,
+    isSubmittingBlocked: false,
+    replace(next: any) { draft = typeof next === "function" ? next(draft) : next; },
+    async submit() { sent.push(draft.text); },
+  } as unknown as PluginComposerApi;
+  manualImprovement.register(composer);
+
+  session.setTranscribeFn(async () => ({ ok: true, text: "готово", error: null }));
+  await session.startRecording({ kind: "thread", threadId: "thr_track" }, composer);
+  // The person edits the draft during recording, so the forced send must not happen.
+  draft = { ...draft, text: "Prefix changed." };
+  recorders[0]!.emit("WEBM");
+  advance();
+  await session.stopAndTranscribe({ forceSend: true });
+  assert.deepEqual(sent, []);
+  assert.equal(draft.text, "Prefix changed. готово");
+  assert.ok(manualImprovement.get("composer-track"), "the inserted fragment is tracked for Improve");
+});
+
+test("the draft text is sent to the server only when the draft context is enabled", async (t) => {
+  const { session, recorders, payloads, advance } = browser(t);
+  t.mock.method(toast, "error", () => {});
+  t.after(resetDictationSettings);
+  const target = { kind: "thread" as const, threadId: "thr_draft", promptContext: "secret draft before cursor" };
+  const record = async () => {
+    await session.startRecording(target);
+    recorders.at(-1)!.emit("WEBM");
+    advance();
+    await session.stopAndTranscribe();
+    return payloads.at(-1)!;
+  };
+
+  for (const settings of [
+    {},
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true, aiPassContextDraft: false },
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true },
+  ]) {
+    publishDictationSettings(settings);
+    assert.equal((await record()).prompt ?? null, null, JSON.stringify(settings));
+  }
+
+  publishDictationSettings({ aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: true });
+  assert.equal((await record()).prompt, "secret draft before cursor");
 });

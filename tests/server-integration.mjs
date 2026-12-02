@@ -145,3 +145,106 @@ test("CLI config reads and writes settings with no connected machine", async () 
     await harness.lifecycle.dispose();
   }
 });
+
+test("thread context is resolved from BB SDK and forwarded only when aiPassThreadContext is enabled", async () => {
+  const hostCalls = [];
+  const host = makeHostResponse({ id: "host_ctx_test", name: "ctx-test", status: "connected" });
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "voice-input",
+    dataDir: join(tmpdir(), "voice-ctx-test"),
+    sdk: {
+      hosts: { list: async () => [host] },
+      threads: {
+        get: async ({ threadId }) => ({ id: threadId, title: "Refactor ReelWorks pipeline", projectId: "proj_rw" }),
+        conversationOutline: async () => ({
+          items: [
+            { id: "1", role: "user", preview: "Check render queue in ReelWorks", attachmentSummary: null },
+            { id: "2", role: "assistant", preview: "Found worker bottleneck", attachmentSummary: null },
+          ],
+          maxSeq: 2,
+        }),
+      },
+      projects: {
+        get: async ({ projectId }) => ({ id: projectId, name: "ReelWorks" }),
+      },
+    },
+    experimental_callHostRpc: async (call) => {
+      hostCalls.push(call);
+      if (call.method === "identify") return { hostname: hostname(), platform: "linux" };
+      if (call.method === "applyConfig") return { applied: true };
+      if (call.method === "transcribeDirect") return { ok: true, text: "Готово ReelWorks", rawText: "готово рилворкс", error: null };
+      if (call.method === "improveText") return { ok: true, text: "Поправь ReelWorks", error: null };
+      throw new Error(`Unexpected host call: ${call.method}`);
+    },
+  });
+  try {
+    await bb.storage.kv.set("settings", {
+      aiPassEnabled: true,
+      aiPassMode: "intent",
+      aiPassThreadContext: true,
+    });
+    await plugin(bb);
+    const res = await harness.behavior.callRpc("transcribeAudio", {
+      audioBase64: "YQ==",
+      mimeType: "audio/webm",
+      threadId: "thr_rw",
+      prompt: "Draft prefix: ",
+    });
+    assert.equal(res.ok, true);
+    const direct = hostCalls.find((c) => c.method === "transcribeDirect");
+    assert.deepEqual(direct.input.context, {
+      project: "ReelWorks",
+      threadTitle: "Refactor ReelWorks pipeline",
+      draftBefore: "Draft prefix:",
+      recentMessages: [
+        { role: "user", text: "Check render queue in ReelWorks" },
+        { role: "assistant", text: "Found worker bottleneck" },
+      ],
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("thread context is neither resolved nor forwarded when it is off or the AI pass is in terms mode", async () => {
+  for (const settings of [
+    { aiPassEnabled: true, aiPassMode: "intent", aiPassThreadContext: false },
+    { aiPassEnabled: true, aiPassMode: "terms", aiPassThreadContext: true, vocabulary: "ReelWorks" },
+  ]) {
+    const hostCalls = [];
+    const sdkCalls = [];
+    const host = makeHostResponse({ id: "host_ctx_off", name: "ctx-off", status: "connected" });
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "voice-input",
+      dataDir: join(tmpdir(), "voice-ctx-off-test"),
+      sdk: {
+        hosts: { list: async () => [host] },
+        threads: {
+          get: async ({ threadId }) => { sdkCalls.push("threads.get"); return { id: threadId, title: "T", projectId: "p" }; },
+          conversationOutline: async () => { sdkCalls.push("conversationOutline"); return { items: [], maxSeq: 0 }; },
+        },
+        projects: { get: async ({ projectId }) => { sdkCalls.push("projects.get"); return { id: projectId, name: "P" }; } },
+      },
+      experimental_callHostRpc: async (call) => {
+        hostCalls.push(call);
+        if (call.method === "identify") return { hostname: hostname(), platform: "linux" };
+        if (call.method === "applyConfig") return { applied: true };
+        if (call.method === "transcribeDirect") return { ok: true, text: "ok", rawText: "ok", error: null };
+        throw new Error(`Unexpected host call: ${call.method}`);
+      },
+    });
+    try {
+      await bb.storage.kv.set("settings", settings);
+      await plugin(bb);
+      const res = await harness.behavior.callRpc("transcribeAudio", {
+        audioBase64: "YQ==", mimeType: "audio/webm", threadId: "thr_rw", prompt: "Draft prefix: ",
+      });
+      assert.equal(res.ok, true, JSON.stringify(settings));
+      const direct = hostCalls.find((c) => c.method === "transcribeDirect");
+      assert.equal(direct.input.context, undefined, JSON.stringify(settings));
+      assert.deepEqual(sdkCalls, [], JSON.stringify(settings));
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  }
+});
