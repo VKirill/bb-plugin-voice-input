@@ -88,6 +88,9 @@ Key selection rules:
 | `aiPassTrigger` | `automatic` | `automatic` or `manual` (Improve button) |
 | `aiPassMode` | `terms` | `terms` or `intent` |
 | `aiPassPrompt` | `""` | custom instruction for `intent`, up to 8000 characters |
+| `aiPassThreadContext` | `false` | send thread context to the model; `intent` mode only, see [Thread Context](usage.md#thread-context) |
+| `aiPassContextMessages` | `6` | how many recent thread messages to include, 0–20 |
+| `aiPassContextDraft` | `true` | include the draft before the cursor |
 | `aiPassBaseUrl` | `https://api.openai.com/v1` | OpenAI-compatible API address |
 | `aiPassModel` | `""` | model; while it is empty, the AI pass does not run |
 | `aiPassKeyEnv`, `aiPassKeyCatalog` | `""` | key source, same as for providers |
@@ -102,6 +105,11 @@ Key selection rules:
 | `hotkeyWinAlt`, `hotkeyWinCtrl`, `hotkeyWinShift`, `hotkeyWinMeta` | `false` | modifiers on Windows |
 | `silenceStopSeconds` | `0` | stop on silence, 0–10 s; `0` means off |
 | `autoSend` | `false` | auto-send after insertion |
+| `sendOnEnterDuringTranscription` | `false` | `Enter` and `Escape` control an active recording, see [Keys During Dictation](usage.md#keys-during-dictation) |
+| `holdSpace` | `false` | hold Space in the composer to dictate, see [Hold Space to Dictate](usage.md#hold-space-to-dictate) |
+| `holdSpaceAnywhere` | `false` | hold Space to dictate also when nothing has focus |
+| `spaceHoldDelayMs` | `300` | how long Space must be held before recording starts, 150–1000 ms |
+| `spaceEnterSend` | `false` | `Enter` while holding Space sends the message |
 | `saveRecordings` | `true` | keep the original recordings on the machine |
 | `keepDays` | `14` | how many days to keep recordings, 0–3650; `0` means never delete |
 

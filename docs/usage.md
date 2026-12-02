@@ -41,6 +41,33 @@ The `autoSend` setting (off by default) sends the message right after the text i
 - attachments are still uploading in the composer;
 - AI editing is enabled in `intent` mode or with the `manual` trigger.
 
+An explicit send — `Enter` during recognition or `Enter` while holding Space (see below) — works even with `intent` mode or the `manual` trigger, but the draft, route and selection checks above still apply.
+
+## Keys During Dictation
+
+The `sendOnEnterDuringTranscription` setting (off by default) adds keyboard control while a recording is active. When it is off, `Enter` and `Escape` behave exactly as without the plugin.
+
+| Key | During recording | During recognition |
+|-----|------------------|--------------------|
+| `Enter` | stops recording; the text goes into the draft without sending | sends the message as soon as the text is inserted |
+| `Escape` | cancels the recording | cancels recognition |
+
+The keys work only in the editor of the composer where the recording started, or when nothing on the page has focus. Buttons, links, the recording bar, other fields and other threads' composers keep their own `Enter` and `Escape`. While recognition runs, the recording bar shows "Transcribing and sending..." after `Enter`.
+
+## Hold Space to Dictate
+
+The `holdSpace` setting (off by default) starts recording when Space is held in the thread composer and stops it when Space is released. A short tap types an ordinary space.
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `spaceHoldDelayMs` | `300` | how long Space must be held before recording starts, 150–1000 ms; the interface offers 200, 250, 300, 400 and 500 ms |
+| `holdSpaceAnywhere` | `false` | also start recording when nothing has focus on an open chat screen; a short tap then does nothing, so Space does not scroll the page |
+| `spaceEnterSend` | `false` | `Enter` while holding Space stops recording and sends the message; when off, it stops recording into the draft |
+
+`Escape` while holding Space cancels the recording. Stop on silence does not trigger while Space is held.
+
+Space keeps its usual action when focus is on an input field, button, link, `summary`, tab, list option, menu item, media player, terminal or another editor. Editors of queued and sent messages are not intercepted either: recording goes only into the composer of the open thread.
+
 ## Text Processing
 
 After recognition the text goes through a processing pipeline on the recognition machine (or on the BB server, if the cloud engine key comes from Env Catalog):
@@ -79,7 +106,19 @@ Optional text editing by a language model through any OpenAI-compatible API. Pre
 | | `manual` | editing runs only via the **Improve** button or `Mod+Shift+U` |
 | `aiPassPrompt` | up to 8000 characters | a custom instruction for `intent` mode; an empty string uses the built-in one |
 
-Only the dictated fragment and the vocabulary are sent to the model, not the whole draft and not the chat history. Preserving meaning in `intent` mode is an instruction to the model, not a guarantee.
+By default only the dictated fragment and the vocabulary are sent to the model, not the whole draft and not the chat history. Preserving meaning in `intent` mode is an instruction to the model, not a guarantee.
+
+#### Thread Context
+
+The `aiPassThreadContext` setting (off by default) gives the model background about the thread so it can resolve project names and terms. It works only in `intent` mode, so the settings page shows it only there; in `terms` mode the plugin neither collects nor sends the context.
+
+| Setting | Default | What is sent |
+|---------|---------|--------------|
+| `aiPassThreadContext` | `false` | project name (up to 240 characters) and thread title (up to 400) |
+| `aiPassContextMessages` | `6` | previews of the last 0–20 thread messages, up to 400 characters each and 2400 in total; `0` sends none |
+| `aiPassContextDraft` | `true` | the draft before the cursor, up to 800 characters |
+
+The context is passed to the model as read-only data, not as instructions. It is not written to the recognition history. When the setting is off, the browser does not send the thread title, thread or project to the BB server either.
 
 If the optional AI pass fails, the text after ordinary cleanup is kept.
 
