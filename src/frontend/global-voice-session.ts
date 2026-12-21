@@ -24,6 +24,11 @@ import {
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
 import { getDictationSettings, isAiPassContextDraftEnabled, isAiPassThreadContextEnabled, manualEditingEnabled } from "./dictation-settings.ts";
 
+import { failedItemMatches, voiceScopeKey, type RecoveryReason } from "../modules/dictation/models/recovery.ts";
+import {
+  RecordingRecovery, recoveryMessage, type FailedTranscriptionView, type RecoveryAudio,
+} from "../modules/dictation/ui/recording-recovery.ts";
+
 export type VoiceRecordingState = "idle" | "recording" | "transcribing" | "error";
 
 export interface VoiceTarget {
@@ -42,6 +47,8 @@ export interface VoiceSessionSnapshot {
   target: VoiceTarget | null;
   error: string | null;
   sendingPending?: boolean;
+  retrying?: boolean;
+  failedJobs: readonly FailedTranscriptionView[];
 }
 
 export type TranscribeFunction = (args: {
@@ -143,6 +150,7 @@ export class GlobalVoiceSession {
     levels: [0, 0, 0, 0, 0],
     target: null,
     error: null,
+    failedJobs: [],
   };
 
   private startedAtMs: number | null = null;
@@ -157,6 +165,9 @@ export class GlobalVoiceSession {
   private finalAbort: AbortController | null = null;
   private composerDestination: ComposerDestination | null = null;
   private forceSendPending = false;
+  private readonly recovery = new RecordingRecovery();
+  private allowQueuedSend = true;
+  private activeRetry: object | null = null;
 
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -283,6 +294,7 @@ export class GlobalVoiceSession {
     const generation = ++this.recordingGeneration;
     this.behavior = readDictationBehavior();
     this.forceSendPending = false;
+    this.allowQueuedSend = true;
     this.composerDestination = composer
       ? captureDestinationFromComposer(composer)
       : captureComposerDestination(target);
@@ -431,14 +443,216 @@ export class GlobalVoiceSession {
 
   // Общий механизм «отправить после распознавания»: Enter во время распознавания
   // взводит этот флаг, а Enter при удержании Пробела передаёт forceSend в stopAndTranscribe.
+  public canQueueSend(): boolean {
+    const destination = this.composerDestination;
+    return this.snapshot.state === "transcribing" && this.allowQueuedSend && !!destination &&
+      manualImprovement.getComposers().includes(destination.composer) &&
+      currentComposerRoute() === destination.route;
+  }
+
   public requestSendAfterTranscription(): boolean {
-    // Без захваченного композера отправить нечего: не обещаем отправку в плашке.
-    if (this.snapshot.state !== "transcribing" || !this.composerDestination) {
-      return false;
-    }
+    if (!this.canQueueSend()) return false;
     this.forceSendPending = true;
     this.updateSnapshot({ sendingPending: true });
     return true;
+  }
+
+  public getFailedJobs = (): readonly FailedTranscriptionView[] => this.snapshot.failedJobs;
+
+  private publishFailedJobs() {
+    this.updateSnapshot({ failedJobs: this.recovery.views() });
+  }
+
+  private recordFailedTranscription(
+    target: VoiceTarget | null,
+    destination: ComposerDestination | null,
+    audio: RecoveryAudio,
+    reason: RecoveryReason,
+    sendPending: boolean,
+    passiveAutoSend: boolean,
+    transcribeFn?: TranscribeFunction,
+  ) {
+    const composer = destination?.composer;
+    const saved = this.recovery.save({
+      scopeKey: voiceScopeKey(composer?.scope ?? target),
+      composerKey: destination?.key ?? null,
+      target,
+      baseline: destination ? { key: destination.key, route: destination.route, draft: destination.draft, selection: destination.selection } : null,
+      audio,
+      reason,
+      sendPending,
+      passiveAutoSend,
+      transcribeFn,
+    });
+    if (!saved) {
+      // The clip cannot be recovered; always make that loss visible.
+      toast.error(words().voice.recoveryFull);
+      return;
+    }
+    this.publishFailedJobs();
+
+    const visible = composer && manualImprovement.getComposers().includes(composer) &&
+      currentComposerRoute() === destination.route;
+    if (!visible) {
+      const chatName = target?.threadTitle || (target?.kind === "new-thread" ? words().voice.newChat : words().voice.chat);
+      const message = recoveryMessage(reason);
+      this.notifyError(target ? words().voice.failedInChat(chatName, message) : message);
+    }
+  }
+
+  public async retryFailedTranscription(id: number, composer?: PluginComposerApi): Promise<boolean> {
+    if (this.activeRetry || this.snapshot.state === "recording" || this.snapshot.state === "transcribing") return false;
+    const item = this.recovery.get(id);
+    if (!item) return false;
+
+    const matches = (candidate: PluginComposerApi) => failedItemMatches(item, {
+      composerKey: candidate.key, scopeKey: voiceScopeKey(candidate.scope),
+    });
+    const mounted = manualImprovement.getComposers().filter(matches);
+    const chosen = composer && matches(composer) ? composer : !composer && mounted.length === 1 ? mounted[0] : null;
+    if (!chosen) return false;
+
+    const destination = captureDestinationFromComposer(chosen);
+    const original = item.baseline;
+    const sameDraft = original !== null && destination.key === original.key &&
+      destination.draft === original.draft && destination.selection === original.selection &&
+      destination.route === original.route;
+    const sendPending = sameDraft && item.sendPending;
+    const generation = ++this.recordingGeneration;
+    const retry = {};
+    this.activeRetry = retry;
+    this.composerDestination = destination;
+    this.allowQueuedSend = sameDraft;
+    this.forceSendPending = sendPending;
+    this.updateSnapshot({
+      state: "transcribing",
+      target: item.target,
+      error: null,
+      sendingPending: sendPending,
+      retrying: true,
+    });
+
+    try {
+      await this.runTranscription(generation, item.target, destination, item.audio,
+        sendPending, sameDraft && item.passiveAutoSend, item.transcribeFn, id);
+      return true;
+    } finally {
+      if (this.activeRetry === retry) {
+        this.activeRetry = null;
+        this.updateSnapshot({ retrying: false });
+      }
+    }
+  }
+
+  public downloadFailedTranscription(id: number): boolean {
+    return this.recovery.download(id);
+  }
+
+  public dismissFailedTranscription(id: number): void {
+    if (this.recovery.dismiss(id)) this.publishFailedJobs();
+  }
+
+  public clearFailedTranscriptions(): void {
+    this.recovery.clear();
+    this.publishFailedJobs();
+  }
+
+  private async runTranscription(
+    transcriptionGeneration: number,
+    currentTarget: VoiceTarget | null,
+    destination: ComposerDestination | null,
+    audio: RecoveryAudio,
+    explicitForceSend: boolean,
+    passiveAutoSend: boolean,
+    customTranscribeFn?: TranscribeFunction,
+    retryId?: number,
+  ): Promise<void> {
+    let outcome: { text: string; rawText: string } | { reason: RecoveryReason };
+    try {
+      const audioBase64 = await blobToBase64(audio.blob);
+      if (transcriptionGeneration !== this.recordingGeneration) return;
+
+      const controller = new AbortController();
+      this.finalAbort = controller;
+      const fn =
+        customTranscribeFn ||
+        this.transcribeFn ||
+        (async (data) => {
+          const timer = setTimeout(() => controller.abort(), 60_000);
+          try {
+            const res = await fetch("/api/v1/plugins/voice-input/rpc/transcribeAudio", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(data),
+              signal: controller.signal,
+            });
+            const rawJson: unknown = await res.json();
+            if (rawJson && typeof rawJson === "object" && "result" in rawJson) {
+              return (rawJson as { result: { ok: boolean; text: string; error: string | null } }).result;
+            }
+            return rawJson as { ok: boolean; text: string; error: string | null };
+          } finally {
+            clearTimeout(timer);
+          }
+        });
+
+      const rawResult: unknown = await fn({
+        audioBase64,
+        mimeType: audio.mimeType,
+        filename: audio.filename,
+        // Черновик нужен только контексту ИИ-редактуры: подсказку распознаванию машина
+        // строит из словаря, а не из этого поля.
+        prompt: isAiPassContextDraftEnabled() ? currentTarget?.promptContext ?? null : null,
+        // Поля треда нужны только контексту ИИ-редактуры; без него их не отправляем.
+        ...(isAiPassThreadContextEnabled() ? threadContextFields(currentTarget) : {}),
+        uiLanguage: frontendLanguage(),
+      });
+
+      if (transcriptionGeneration !== this.recordingGeneration) return;
+
+      const value = rawResult && typeof rawResult === "object" && "result" in rawResult
+        ? rawResult.result : rawResult;
+      const payload = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      outcome = payload.ok !== true
+        ? { reason: "failed" }
+        : text ? { text, rawText: typeof payload.rawText === "string" ? payload.rawText : text }
+          : { reason: "unrecognized" };
+    } catch (error) {
+      outcome = { reason: error instanceof DOMException && error.name === "AbortError" ? "timeout" : "failed" };
+    }
+    if (transcriptionGeneration !== this.recordingGeneration) return;
+
+    const finalForceSend = explicitForceSend || this.forceSendPending;
+    this.forceSendPending = false;
+    this.finalAbort = null;
+    this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
+
+    if ("reason" in outcome) {
+      if (retryId === undefined) {
+        this.recordFailedTranscription(currentTarget, destination, audio, outcome.reason,
+          finalForceSend, passiveAutoSend, customTranscribeFn);
+      } else {
+        const clip = this.recovery.get(retryId);
+        if (clip) {
+          clip.reason = outcome.reason;
+          clip.sendPending = finalForceSend;
+          this.publishFailedJobs();
+        }
+      }
+      return;
+    }
+
+    // Delivery and submission failures must not be reclassified as recognition errors.
+    try {
+      const delivered = await this.deliverTranscript(
+        outcome.text, currentTarget, outcome.rawText, destination,
+        finalForceSend || passiveAutoSend, () => transcriptionGeneration === this.recordingGeneration, finalForceSend,
+      );
+      if (delivered && retryId !== undefined) this.dismissFailedTranscription(retryId);
+    } catch {
+      if (transcriptionGeneration === this.recordingGeneration) this.notifyError(words().voice.destinationChanged);
+    }
   }
 
   public async stopAndTranscribe(options?: StopAndTranscribeOptions): Promise<void> {
@@ -460,8 +674,9 @@ export class GlobalVoiceSession {
       this.behavior.autoSend &&
       !(settings.aiPassEnabled && (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
 
-    this.forceSendPending = explicitForceSend;
-    this.updateSnapshot({ state: "transcribing", sendingPending: explicitForceSend });
+    const sendPending = explicitForceSend && destination !== null;
+    this.forceSendPending = sendPending;
+    this.updateSnapshot({ state: "transcribing", sendingPending: sendPending });
 
     await new Promise<void>((resolve) => {
       if (!recorder || recorder.state === "inactive") {
@@ -498,102 +713,20 @@ export class GlobalVoiceSession {
 
     const blob = new Blob(this.recordedChunks, { type: this.mimeType });
     this.recordedChunks = [];
+    const ext = this.mimeType.includes("mp4") ? "m4a"
+      : this.mimeType.includes("ogg") ? "ogg"
+      : this.mimeType.includes("wav") ? "wav"
+      : "webm";
 
-    try {
-      const audioBase64 = await blobToBase64(blob);
-      if (transcriptionGeneration !== this.recordingGeneration) return;
-      const ext = this.mimeType.includes("mp4")
-        ? "m4a"
-        : this.mimeType.includes("ogg")
-          ? "ogg"
-          : "webm";
-
-      const controller = new AbortController();
-      this.finalAbort = controller;
-      const fn =
-        customTranscribeFn ||
-        this.transcribeFn ||
-        (async (data) => {
-          const timer = setTimeout(() => controller.abort(), 60_000);
-          try {
-            const res = await fetch("/api/v1/plugins/voice-input/rpc/transcribeAudio", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(data),
-              signal: controller.signal,
-            });
-            const rawJson: unknown = await res.json();
-            if (rawJson && typeof rawJson === "object" && "result" in rawJson) {
-              return (rawJson as { result: { ok: boolean; text: string; error: string | null } }).result;
-            }
-            return rawJson as { ok: boolean; text: string; error: string | null };
-          } finally {
-            clearTimeout(timer);
-          }
-        });
-
-      const rawResult: unknown = await fn({
-        audioBase64,
-        mimeType: this.mimeType,
-        filename: `recording.${ext}`,
-        // Черновик нужен только контексту ИИ-редактуры: подсказку распознаванию машина
-        // строит из словаря, а не из этого поля.
-        prompt: isAiPassContextDraftEnabled() ? currentTarget?.promptContext ?? null : null,
-        // Поля треда нужны только контексту ИИ-редактуры; без него их не отправляем.
-        ...(isAiPassThreadContextEnabled() ? threadContextFields(currentTarget) : {}),
-        uiLanguage: frontendLanguage(),
-      });
-
-      if (transcriptionGeneration !== this.recordingGeneration) return;
-
-      const payload: Record<string, unknown> =
-        rawResult && typeof rawResult === "object" && "result" in rawResult && (rawResult as any).result && typeof (rawResult as any).result === "object"
-          ? ((rawResult as any).result as Record<string, unknown>)
-          : rawResult && typeof rawResult === "object"
-            ? (rawResult as Record<string, unknown>)
-            : {};
-
-      const isOk = payload.ok === true;
-      const text = String(payload.text ?? "").trim();
-      const errorMessage =
-        typeof payload.error === "string"
-          ? payload.error
-          : payload.error && typeof payload.error === "object" && "message" in payload.error
-            ? String((payload.error as { message: unknown }).message)
-            : null;
-
-      const finalForceSend = Boolean(explicitForceSend || this.forceSendPending);
-      this.forceSendPending = false;
-      this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
-
-      if (!isOk || !text) {
-        this.notifyError(errorMessage || words().voice.notRecognized);
-        return;
-      }
-
-      this.finalAbort = null;
-      await this.deliverTranscript(
-        text,
-        currentTarget,
-        typeof payload.rawText === "string" ? payload.rawText : text,
-        destination,
-        finalForceSend || passiveAutoSend,
-        () => transcriptionGeneration === this.recordingGeneration,
-        finalForceSend,
-      );
-    } catch (err) {
-      if (transcriptionGeneration !== this.recordingGeneration) return;
-      this.finalAbort = null;
-      this.forceSendPending = false;
-      this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
-      const msg =
-        err instanceof DOMException && err.name === "AbortError"
-          ? words().voice.timeout
-          : err instanceof Error
-            ? err.message
-            : String(err);
-      this.notifyError(msg);
-    }
+    await this.runTranscription(
+      transcriptionGeneration,
+      currentTarget,
+      destination,
+      { blob, mimeType: this.mimeType, filename: `recording.${ext}`, durationMs: duration },
+      sendPending,
+      passiveAutoSend,
+      customTranscribeFn,
+    );
   }
 
   private notifyConfirmation(message: string) {
@@ -661,8 +794,8 @@ export class GlobalVoiceSession {
 
   private async deliverTranscript(text: string, target: VoiceTarget | null, rawText: string = text,
     destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true,
-    forceSend = false) {
-    if (!target || !isCurrent()) return;
+    forceSend = false): Promise<boolean> {
+    if (!target || !isCurrent()) return false;
 
     if (destination) {
       const offset = currentComposerRoute() === destination.route
@@ -678,11 +811,11 @@ export class GlobalVoiceSession {
         if (delivered) this.notifyConfirmation(words().voice.pasted);
         else this.notifyError(words().voice.destinationChanged);
       }
-      return;
+      return delivered;
     }
     if (target.kind === "new-thread" && target.originPath && currentComposerRoute() !== target.originPath) {
       this.notifyError(words().voice.destinationChanged);
-      return;
+      return false;
     }
 
     if (manualEditingEnabled()) {
@@ -694,14 +827,14 @@ export class GlobalVoiceSession {
       const insertion = manualImprovement.insertDictation(scope, text, rawText, offset);
       if (insertion === "blocked") {
         this.notifyError(words().improvement.mentions);
-        return;
+        return false;
       }
       if (insertion) {
         this.notifyConfirmation(words().voice.pasted);
-        return;
+        return true;
       }
       this.deliverManualTranscript(text, rawText, target);
-      return;
+      return true;
     }
 
     const isInTarget = () => target.originPath ? currentComposerRoute() === target.originPath
@@ -756,6 +889,7 @@ export class GlobalVoiceSession {
       }
       this.notifyConfirmation(words().voice.pasted);
     }
+    return true;
   }
 
   /** Safe legacy-DOM fallback when the destination composer is not mounted yet. */
@@ -806,7 +940,10 @@ export class GlobalVoiceSession {
     this.forceSendPending = false;
     this.cleanupAudio();
     this.recordedChunks = [];
-    this.updateSnapshot({ state: "idle", target: null, error: null, sendingPending: false });
+    this.composerDestination = null;
+    // Once delivery starts, let the pending submit finish before another retry can insert.
+    if (this.snapshot.state === "transcribing") this.activeRetry = null;
+    this.updateSnapshot({ state: "idle", target: null, error: null, sendingPending: false, retrying: this.activeRetry !== null });
   }
 
   public setBehavior(behavior: DictationBehavior) {

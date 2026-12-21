@@ -189,6 +189,16 @@ export type Dictionary = {
     finishRecording: string;
     transcribing: string;
     transcribingAndSending: string;
+    sendAfterTranscription: string;
+    errorTitle: string;
+    errorRetry: string;
+    errorDownload: string;
+    errorDownloaded: string;
+    errorDismiss: string;
+    errorWillSend: string;
+    recoveryAvailable: string;
+    recoveryFull: string;
+    failedInChat: (name: string, reason: string) => string;
     badgeLabel: (title: string) => string;
     badgeTitle: (title: string) => string;
   };

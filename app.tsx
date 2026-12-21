@@ -18,6 +18,7 @@ import { dictionary, LANGUAGE_NAMES, UI_LANGUAGES, type Dictionary } from "./src
 import { dictationBehaviorFromSettings, publishDictationBehavior } from "./src/frontend/dictation-behavior";
 import { publishDictationSettings } from "./src/frontend/dictation-settings";
 import { ImprovementAction, ImprovementBanner, improveDictation } from "./src/frontend/improvement-actions";
+import { VoiceErrorBanner } from "./src/modules/dictation/ui/voice-error-banner";
 import { mountRecorderLifecycle } from "./src/frontend/recorder-lifecycle";
 import { frontendLanguage, setFrontendLanguage, subscribeFrontendLanguage, words } from "./src/frontend/words";
 import {
@@ -1195,7 +1196,10 @@ export default definePluginApp((app) => {
     id: "dictation-improvement",
     scopes: ["thread", "new-thread"],
     actions: [{ id: "improve-dictation", component: ImprovementAction }],
-    banners: [{ id: "improvement-result", chrome: "bare", component: ImprovementBanner }],
+    banners: [
+      { id: "improvement-result", chrome: "bare", component: ImprovementBanner },
+      { id: "voice-error-recovery", chrome: "bare", component: VoiceErrorBanner },
+    ],
   });
   app.composer.experimental_registerCommand({
     id: "improve-dictation", title: words().improvement.command,

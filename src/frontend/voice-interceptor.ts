@@ -107,6 +107,27 @@ export function findVoiceButton(target: EventTarget | null): HTMLElement | null 
   return null;
 }
 
+export function findNativeSendButton(target: EventTarget | null): HTMLElement | null {
+  if (!target) return null;
+  const isNode = typeof Node !== "undefined" ? target instanceof Node : true;
+  if (!isNode) return null;
+  const element =
+    typeof Element !== "undefined" && !(target instanceof Element)
+      ? (target as { parentElement?: HTMLElement | null }).parentElement
+      : (target as HTMLElement);
+  if (!element || typeof element.closest !== "function") return null;
+
+  const button = element.closest<HTMLButtonElement>("button");
+  if (!button || button.disabled || button.closest("#bb-voice-active-bar")) return null;
+  if (button.hasAttribute("data-promptbox-send") && button.closest("[data-promptbox]")) return button;
+  if (!button.closest("[data-promptbox-action-row]")) return null;
+
+  const labelledSend = /^(send|отправить)(?:$|\s*\()/iu;
+  return button.getAttribute("type") === "submit" ||
+    labelledSend.test(button.getAttribute("aria-label")?.trim() ?? "") ||
+    labelledSend.test(button.getAttribute("title")?.trim() ?? "") ? button : null;
+}
+
 // Сервер принимает заголовок до 500 символов; контекст треда обрезает его до 400.
 const MAX_THREAD_TITLE_CHARS = 400;
 
@@ -230,6 +251,7 @@ const BAR_GAP = 2;
 const BAR_PITCH = BAR_WIDTH + BAR_GAP;
 
 const CHECK_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M20 6L9 17l-5-5"/></svg>`;
+const SEND_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>`;
 const SPINNER_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="animation:bb-voice-spin 0.9s linear infinite;"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>`;
 
 function ensureVoiceStyles() {
@@ -254,6 +276,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   let lastTriggerTime = 0;
   let lastPointerDownAt = 0;
+  let nativeSendPress: { button: HTMLElement; at: number } | null = null;
   // A pointer click always follows its pointerdown, which already acted if it hit our button.
   // If it started elsewhere, the click is a leftover from a tap on whatever was there before:
   // on touch, bb sends on pointerup and swaps Send for the mic, and starting a recording puts
@@ -262,6 +285,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     event.type === "click" && (event as MouseEvent).detail > 0 && now - lastPointerDownAt < 1500;
   let barElement: HTMLElement | null = null;
   let canvasElement: HTMLCanvasElement | null = null;
+  let spinnerElement: HTMLElement | null = null;
   let timerElement: HTMLElement | null = null;
   let confirmBtnElement: HTMLButtonElement | null = null;
   let cancelBtnElement: HTMLButtonElement | null = null;
@@ -303,11 +327,31 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     }
   };
 
-  // Единый перехватчик событий клика/нажатия на микрофон
+  // Единый перехватчик событий клика/нажатия на микрофон (и на штатную кнопку отправки во время распознавания)
   const handleMicTrigger = (event: Event) => {
-    const micButton = findVoiceButton(event.target);
     const now = Date.now();
-    if (event.type === "pointerdown") lastPointerDownAt = now;
+    if (event.type === "pointerdown") {
+      lastPointerDownAt = now;
+      nativeSendPress = null;
+    }
+
+    const sendButton = findNativeSendButton(event.target);
+    if (sendButton) {
+      const mouse = event as MouseEvent;
+      if (mouse.button !== 0 || mouse.altKey || mouse.ctrlKey || mouse.metaKey || mouse.shiftKey) return;
+      const isContinuation = event.type === "click" && mouse.detail > 0 &&
+        nativeSendPress?.button === sendButton && now - nativeSendPress.at < 1500;
+      const composer = manualImprovement.getComposerForElement(sendButton);
+      if (!isContinuation && (!composer || composer.key !== globalVoiceSession.getComposerKey() ||
+        !globalVoiceSession.requestSendAfterTranscription())) return;
+      nativeSendPress = event.type === "pointerdown" ? { button: sendButton, at: now } : null;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      return;
+    }
+
+    const micButton = findVoiceButton(event.target);
     if (!micButton) return;
 
     event.preventDefault();
@@ -605,8 +649,14 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       resizeObserver.observe(canvasElement);
     }
 
+    spinnerElement = document.createElement("span");
+    spinnerElement.id = "bb-voice-spinner";
+    spinnerElement.innerHTML = SPINNER_SVG;
+    spinnerElement.style.cssText = `display:none;align-items:center;justify-content:center;flex-shrink:0;color:var(--muted-foreground,#71717a);`;
+    center.appendChild(spinnerElement);
+
     timerElement = document.createElement("span");
-    timerElement.style.cssText = `flex-shrink:0;font-family:monospace;font-size:12px;font-weight:600;color:var(--foreground,#27272a);`;
+    timerElement.style.cssText = `flex-shrink:0;font-family:monospace;font-size:12px;font-weight:600;color:var(--foreground,#27272a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;`;
     center.appendChild(timerElement);
 
     const badge = document.createElement("button");
@@ -641,18 +691,26 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     confirmBtn.innerHTML = CHECK_SVG;
     confirmBtn.style.cssText = `display:flex;width:34px;height:34px;min-width:34px;min-height:34px;align-items:center;justify-content:center;border-radius:9999px;border:none;background:#ef4444;color:#ffffff;cursor:pointer;flex-shrink:0;box-shadow:0 1px 3px rgba(0,0,0,0.3);touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;`;
 
-    let isConfirming = false;
+    let lastStopClickAt = 0;
+    let lastSendClickAt = 0;
     const handleConfirm = (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (isLeftoverClick(e)) return;
-      if (isConfirming) return;
-      isConfirming = true;
-      setTimeout(() => {
-        isConfirming = false;
-      }, 800);
-      void globalVoiceSession.stopAndTranscribe();
+      const now = Date.now();
+      if (isLeftoverClick(e, now)) return;
+      const state = globalVoiceSession.getSnapshot().state;
+      if (state === "recording") {
+        if (now - lastStopClickAt < 400) return;
+        lastStopClickAt = now;
+        void globalVoiceSession.stopAndTranscribe();
+        return;
+      }
+      if (state === "transcribing") {
+        if (now - lastSendClickAt < 400) return;
+        lastSendClickAt = now;
+        globalVoiceSession.requestSendAfterTranscription();
+      }
     };
     confirmBtn.addEventListener("pointerdown", handleConfirm, { capture: true });
     confirmBtn.addEventListener("click", handleConfirm, { capture: true });
@@ -705,6 +763,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         barElement.remove();
         barElement = null;
         canvasElement = null;
+        spinnerElement = null;
         cachedCtx = null;
         timerElement = null;
         confirmBtnElement = null;
@@ -788,22 +847,73 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       cancelBtn.setAttribute("aria-label", words().voice.cancelRecording);
     }
 
-    const transcribingLabel = snapshot.sendingPending ? words().voice.transcribingAndSending : words().voice.transcribing;
+    const canQueueSend = isTranscribing && globalVoiceSession.canQueueSend();
+    const isSendQueued = canQueueSend && snapshot.sendingPending === true;
+    const transcribingLabel = isSendQueued ? words().voice.transcribingAndSending : words().voice.transcribing;
 
-    // Обновляем состояние кнопки подтверждения / спиннера
+    // Во время распознавания прячем волну и показываем спиннер рядом со статусом,
+    // чтобы справа была полноценная кнопка отправки (особенно важно на мобильных).
+    if (canvasElement) {
+      canvasElement.style.display = isTranscribing ? "none" : "block";
+    }
+    if (spinnerElement) {
+      spinnerElement.style.display = isTranscribing ? "flex" : "none";
+      spinnerElement.style.color = isSendQueued ? "#10b981" : "var(--muted-foreground,#71717a)";
+    }
+    if (timerElement) {
+      timerElement.style.flex = isTranscribing ? "1" : "0 0 auto";
+      timerElement.style.minWidth = isTranscribing ? "0" : "";
+      timerElement.style.fontFamily = isTranscribing ? "var(--font-sans,inherit)" : "monospace";
+      timerElement.style.fontSize = isTranscribing ? "13px" : "12px";
+      timerElement.style.fontWeight = isTranscribing ? "500" : "600";
+    }
+    if (barElement && barElement.parentElement !== document.body) {
+      barElement.style.boxShadow = !isTranscribing
+        ? "inset 0 0 0 1px rgba(239,68,68,0.45)"
+        : isSendQueued
+          ? "inset 0 0 0 1px rgba(16,185,129,0.45)"
+          : "inset 0 0 0 1px var(--border,rgba(113,113,122,0.35))";
+    }
+
+    // Обновляем состояние кнопки подтверждения / отправки после распознавания
     if (confirmBtnElement) {
+      confirmBtnElement.style.display = isTranscribing && !canQueueSend ? "none" : "flex";
       if (isTranscribing) {
-        confirmBtnElement.disabled = true;
-        confirmBtnElement.style.opacity = "0.75";
-        confirmBtnElement.style.cursor = "default";
-        confirmBtnElement.innerHTML = SPINNER_SVG;
-        confirmBtnElement.title = transcribingLabel;
-        confirmBtnElement.setAttribute("aria-label", transcribingLabel);
+        if (!canQueueSend) {
+          confirmBtnElement.disabled = true;
+          confirmBtnElement.removeAttribute("data-voice-send-btn");
+        } else if (isSendQueued) {
+          confirmBtnElement.disabled = true;
+          confirmBtnElement.style.background = "#10b981";
+          confirmBtnElement.style.color = "#ffffff";
+          confirmBtnElement.style.opacity = "0.9";
+          confirmBtnElement.style.cursor = "default";
+          confirmBtnElement.innerHTML = CHECK_SVG;
+          confirmBtnElement.setAttribute("aria-pressed", "true");
+          confirmBtnElement.setAttribute("data-voice-send-btn", "queued");
+          confirmBtnElement.title = transcribingLabel;
+          confirmBtnElement.setAttribute("aria-label", transcribingLabel);
+        } else {
+          confirmBtnElement.disabled = false;
+          confirmBtnElement.style.background = "var(--primary,#18181b)";
+          confirmBtnElement.style.color = "var(--primary-foreground,#ffffff)";
+          confirmBtnElement.style.opacity = "1";
+          confirmBtnElement.style.cursor = "pointer";
+          confirmBtnElement.innerHTML = SEND_SVG;
+          confirmBtnElement.setAttribute("aria-pressed", "false");
+          confirmBtnElement.setAttribute("data-voice-send-btn", "ready");
+          confirmBtnElement.title = words().voice.sendAfterTranscription;
+          confirmBtnElement.setAttribute("aria-label", words().voice.sendAfterTranscription);
+        }
       } else {
         confirmBtnElement.disabled = false;
+        confirmBtnElement.style.background = "#ef4444";
+        confirmBtnElement.style.color = "#ffffff";
         confirmBtnElement.style.opacity = "1";
         confirmBtnElement.style.cursor = "pointer";
         confirmBtnElement.innerHTML = CHECK_SVG;
+        confirmBtnElement.removeAttribute("aria-pressed");
+        confirmBtnElement.removeAttribute("data-voice-send-btn");
         confirmBtnElement.title = words().voice.finishRecording;
         confirmBtnElement.setAttribute("aria-label", words().voice.finishRecording);
       }

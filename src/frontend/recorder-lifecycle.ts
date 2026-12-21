@@ -30,6 +30,7 @@ export function mountRecorderLifecycle({ signal }: { signal?: AbortSignal } = {}
     unsubscribe();
     disposeInterceptor();
     globalVoiceSession.cancelRecording();
+    globalVoiceSession.clearFailedTranscriptions();
     manualImprovement.clearTracking();
     resetDictationSettings();
   };
