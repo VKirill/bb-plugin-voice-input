@@ -8,14 +8,12 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { useComposer } from "@get-bb/plugin-sdk/app";
-import { Button } from "../../components/ui/button";
-import {
-  failedItemMatches,
-  globalVoiceSession,
-  type FailedTranscriptionView,
-} from "./global-voice-session.ts";
-import { improvementScope } from "./manual-improvement.ts";
-import { frontendLanguage, subscribeFrontendLanguage, words } from "./words.ts";
+import { Button } from "../../../../components/ui/button";
+import { globalVoiceSession } from "../../../frontend/global-voice-session.ts";
+import { getDictationSettings, subscribeDictationSettings } from "../../../frontend/dictation-settings.ts";
+import { frontendLanguage, subscribeFrontendLanguage, words } from "../../../frontend/words.ts";
+import { failedItemMatches, voiceScopeKey } from "../models/recovery.ts";
+import { recoveryMessage, type FailedTranscriptionView } from "./recording-recovery.ts";
 
 function formatClipDuration(ms: number): string {
   const totalSeconds = Math.max(1, Math.round(ms / 1000));
@@ -34,6 +32,7 @@ function FailedRecordingCard({
   item,
   busy,
   compact,
+  showErrors,
   onRetry,
   onDownload,
   onDismiss,
@@ -41,6 +40,7 @@ function FailedRecordingCard({
   item: FailedTranscriptionView;
   busy: boolean;
   compact: boolean;
+  showErrors: boolean;
   onRetry: () => void;
   onDownload: () => boolean;
   onDismiss: () => void;
@@ -69,8 +69,8 @@ function FailedRecordingCard({
   return (
     <div
       className="vi-error-card flex flex-col gap-2.5 p-3 text-sm"
-      role="alert"
-      aria-live="assertive"
+      role={showErrors ? "alert" : "group"}
+      aria-label={showErrors ? undefined : t.recoveryAvailable}
       data-voice-error-id={item.id}
     >
       <div className="flex items-start gap-2.5">
@@ -80,7 +80,7 @@ function FailedRecordingCard({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-medium leading-snug text-foreground">
-              {t.errorTitle}
+              {showErrors ? t.errorTitle : t.recoveryAvailable}
             </span>
             <span className="vi-error-meta inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] leading-none">
               {formatClipDuration(item.durationMs)} · {formatClipSize(item.sizeBytes)}
@@ -91,9 +91,11 @@ function FailedRecordingCard({
               </span>
             )}
           </div>
-          <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground">
-            {item.error}
-          </p>
+          {showErrors && item.reason !== "failed" && (
+            <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground">
+              {recoveryMessage(item.reason)}
+            </p>
+          )}
         </div>
         <Button
           type="button"
@@ -138,12 +140,13 @@ export function VoiceErrorBanner() {
   const composer = useComposer();
   const snapshot = useSyncExternalStore(globalVoiceSession.subscribe, globalVoiceSession.getSnapshot);
   useSyncExternalStore(subscribeFrontendLanguage, frontendLanguage);
+  const { showDictationErrors } = useSyncExternalStore(subscribeDictationSettings, getDictationSettings);
 
-  const place = { composerKey: composer.key, scopeKey: improvementScope(composer.scope) };
+  const place = { composerKey: composer.key, scopeKey: voiceScopeKey(composer.scope) };
   const failed = snapshot.failedJobs.filter((item) => failedItemMatches(item, place));
   if (failed.length === 0) return null;
 
-  const busy = snapshot.state === "recording" || snapshot.state === "transcribing";
+  const busy = snapshot.retrying === true || snapshot.state === "recording" || snapshot.state === "transcribing";
   const compact = composer.layout === "compact";
 
   return (
@@ -154,6 +157,7 @@ export function VoiceErrorBanner() {
           item={item}
           busy={busy}
           compact={compact}
+          showErrors={showDictationErrors}
           onRetry={() => void globalVoiceSession.retryFailedTranscription(item.id, composer)}
           onDownload={() => globalVoiceSession.downloadFailedTranscription(item.id)}
           onDismiss={() => globalVoiceSession.dismissFailedTranscription(item.id)}

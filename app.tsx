@@ -18,7 +18,7 @@ import { dictionary, LANGUAGE_NAMES, UI_LANGUAGES, type Dictionary } from "./src
 import { dictationBehaviorFromSettings, publishDictationBehavior } from "./src/frontend/dictation-behavior";
 import { publishDictationSettings } from "./src/frontend/dictation-settings";
 import { ImprovementAction, ImprovementBanner, improveDictation } from "./src/frontend/improvement-actions";
-import { VoiceErrorBanner } from "./src/frontend/voice-error-banner";
+import { VoiceErrorBanner } from "./src/modules/dictation/ui/voice-error-banner";
 import { mountRecorderLifecycle } from "./src/frontend/recorder-lifecycle";
 import { frontendLanguage, setFrontendLanguage, subscribeFrontendLanguage, words } from "./src/frontend/words";
 import {

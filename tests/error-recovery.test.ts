@@ -5,6 +5,7 @@ import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { GlobalVoiceSession, globalVoiceSession } from "../src/frontend/global-voice-session.ts";
 import { manualImprovement } from "../src/frontend/manual-improvement.ts";
 import { mountVoiceInputInterceptor } from "../src/frontend/voice-interceptor.ts";
+import { hasRecoveryCapacity } from "../src/modules/dictation/models/recovery.ts";
 
 class FakeMediaRecorder {
   static isTypeSupported() { return true; }
@@ -86,6 +87,155 @@ function fakeComposer(threadId: string) {
   return { composer, sent, getDraft: () => draft.text };
 }
 
+const target = { kind: "thread", threadId: "thr_err", originPath: "/threads/thr_err" } as const;
+
+function testRecording(t: TestContext, session: GlobalVoiceSession, composer?: PluginComposerApi) {
+  let now = 10_000;
+  t.mock.method(Date, "now", () => now);
+  return async () => {
+    assert.equal(await session.startRecording(target, composer), true);
+    now += 1_000;
+  };
+}
+
+test("retry inserts but does not send when draft or selection changed since recording", async (t) => {
+  setupDom(t);
+  const { composer, sent, getDraft } = fakeComposer("thr_err");
+  const session = new GlobalVoiceSession();
+  const start = testRecording(t, session, composer);
+  await start();
+  let attempts = 0;
+  await session.stopAndTranscribe({
+    forceSend: true,
+    transcribeFn: async () => ++attempts === 1 ? { ok: false, text: "", error: "offline" }
+      : { ok: true, text: "transcript", error: null },
+  });
+  const [failed] = session.getFailedJobs();
+  assert.ok(failed);
+  composer.replace((draft) => ({ ...draft, text: "new draft" }));
+  Object.defineProperty(composer, "selection", { value: { provider: "changed" } });
+  assert.equal(await session.retryFailedTranscription(failed.id, composer), true);
+  assert.match(getDraft(), /new draft.*transcript/);
+  assert.deepEqual(sent, []);
+});
+
+test("cancel only discards the active recording, not saved clips", async (t) => {
+  setupDom(t);
+  const session = new GlobalVoiceSession();
+  const start = testRecording(t, session);
+  await start();
+  await session.stopAndTranscribe(async () => ({ ok: false, text: "", error: "offline" }));
+  const [failed] = session.getFailedJobs();
+  assert.ok(failed);
+  await start();
+  session.cancelRecording();
+  assert.deepEqual(session.getFailedJobs().map(({ id }) => id), [failed.id]);
+});
+
+test("rejected submit leaves the transcript in the draft without creating a transcription retry", async (t) => {
+  setupDom(t);
+  const { composer, getDraft } = fakeComposer("thr_err");
+  t.mock.method(composer, "submit", async () => { throw new Error("Send failed"); });
+  const session = new GlobalVoiceSession();
+  await testRecording(t, session, composer)();
+  await session.stopAndTranscribe({ forceSend: true, transcribeFn: async () => ({ ok: true, text: "one transcript", error: null }) });
+  assert.equal(getDraft(), "one transcript");
+  assert.deepEqual(session.getFailedJobs(), []);
+
+  await testRecording(t, session, composer)();
+  let attempts = 0;
+  await session.stopAndTranscribe({
+    forceSend: true,
+    transcribeFn: async () => ++attempts === 1 ? { ok: false, text: "", error: "offline" }
+      : { ok: true, text: "second transcript", error: null },
+  });
+  assert.equal(await session.retryFailedTranscription(session.getFailedJobs()[0]!.id, composer), true);
+  assert.match(getDraft(), /one transcript.*second transcript/);
+  assert.deepEqual(session.getFailedJobs(), []);
+});
+
+test("retry cannot start again while the first result is being submitted", async (t) => {
+  setupDom(t);
+  const { composer, getDraft } = fakeComposer("thr_err");
+  const session = new GlobalVoiceSession();
+  let resolveSubmit!: () => void;
+  let enteredSubmit!: () => void;
+  const submitting = new Promise<void>((resolve) => { enteredSubmit = resolve; });
+  const held = new Promise<void>((resolve) => { resolveSubmit = resolve; });
+  t.mock.method(composer, "submit", () => { enteredSubmit(); return held; });
+  await testRecording(t, session, composer)();
+  let attempts = 0;
+  await session.stopAndTranscribe({
+    forceSend: true,
+    transcribeFn: async () => ++attempts === 1 ? { ok: false, text: "", error: "offline" }
+      : { ok: true, text: "once", error: null },
+  });
+  const id = session.getFailedJobs()[0]!.id;
+  const retry = session.retryFailedTranscription(id, composer);
+  await submitting;
+  try {
+    assert.equal(await session.retryFailedTranscription(id, composer), false);
+    assert.equal(getDraft(), "once");
+  } finally {
+    resolveSubmit();
+    await retry;
+  }
+});
+
+test("recovery state does not retain RPC error details", async (t) => {
+  setupDom(t);
+  const session = new GlobalVoiceSession();
+  await testRecording(t, session)();
+  await session.stopAndTranscribe(async () => ({ ok: false, text: "", error: "PRIVATE_PROVIDER_DETAIL" }));
+  assert.equal(session.getFailedJobs().length, 1);
+  assert.doesNotMatch(JSON.stringify(session.getFailedJobs()), /PRIVATE_PROVIDER_DETAIL/);
+});
+
+test("recovery retains at most five recordings and never evicts an earlier clip silently", async (t) => {
+  setupDom(t);
+  const session = new GlobalVoiceSession();
+  const start = testRecording(t, session);
+  for (let n = 0; n < 6; n++) {
+    await start();
+    await session.stopAndTranscribe(async () => ({ ok: false, text: "", error: "offline" }));
+  }
+  assert.deepEqual(session.getFailedJobs().map(({ id }) => id), [1, 2, 3, 4, 5]);
+});
+
+test("recovery byte budget includes every retained recording", () => {
+  const mb = 1024 * 1024;
+  assert.equal(hasRecoveryCapacity([{ sizeBytes: 16 * mb }], 8 * mb), true);
+  assert.equal(hasRecoveryCapacity([{ sizeBytes: 16 * mb }], 8 * mb + 1), false);
+  assert.equal(hasRecoveryCapacity([], 25 * mb), false);
+});
+
+test("native Send in a different composer remains untouched", (t) => {
+  const { doc, win, onCleanup } = setupDom(t, `
+    <div data-app-composer id="source"><div data-promptbox><div data-promptbox-action-row><button type="button" data-promptbox-send>Send</button></div></div></div>
+    <div data-app-composer id="other"><div data-promptbox><div data-promptbox-action-row><button type="button" data-promptbox-send>Send</button></div></div></div>
+  `);
+  const source = fakeComposer("thr_err").composer;
+  const other = fakeComposer("thr_other").composer;
+  manualImprovement.bindRoot(source.key, doc.querySelector("#source"));
+  manualImprovement.bindRoot(other.key, doc.querySelector("#other"));
+  const controller = new win.AbortController();
+  const dispose = mountVoiceInputInterceptor({ signal: controller.signal });
+  onCleanup(() => { globalVoiceSession.cancelRecording(); controller.abort(); dispose(); });
+  t.mock.method(globalVoiceSession, "getComposerKey", () => source.key);
+  let requested = false;
+  t.mock.method(globalVoiceSession, "requestSendAfterTranscription", () => { requested = true; return true; });
+  const session = globalVoiceSession as unknown as { updateSnapshot(patch: object): void };
+  session.updateSnapshot({ state: "transcribing", target });
+  const click = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+  doc.querySelector("#other button")!.dispatchEvent(click);
+  assert.equal(click.defaultPrevented, false);
+  assert.equal(requested, false);
+  const ownClick = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+  doc.querySelector("#source button")!.dispatchEvent(ownClick);
+  assert.equal(ownClick.defaultPrevented, true);
+  assert.equal(requested, true);
+});
+
 test("failed transcription preserves audio for retry and download, and retry succeeds with sendPending", async (t) => {
   setupDom(t);
   const { composer, sent, getDraft } = fakeComposer("thr_err");
@@ -113,7 +263,7 @@ test("failed transcription preserves audio for retry and download, and retry suc
   assert.equal(afterFail.state, "idle");
   assert.equal(afterFail.failedJobs.length, 1);
   const failed = afterFail.failedJobs[0]!;
-  assert.equal(failed.error, "Groq: HTTP 503 Service Unavailable");
+  assert.equal(failed.reason, "failed");
   assert.equal(failed.durationMs, 2_000);
   assert.ok(failed.sizeBytes > 0);
   assert.equal(failed.sendPending, true);
@@ -142,7 +292,7 @@ test("downloadFailedTranscription triggers audio file download and keeps item un
 
   const failed = session.getSnapshot().failedJobs[0];
   assert.ok(failed);
-  assert.equal(failed.error, "Network disconnected");
+  assert.equal(failed.reason, "failed");
 
   let createdBlob: Blob | null = null;
   t.mock.method(URL, "createObjectURL", (blob: Blob) => {
@@ -187,6 +337,7 @@ test("tapping the Send button on the transcribing bar queues send-after-transcri
   });
 
   let requested = false;
+  t.mock.method(globalVoiceSession, "canQueueSend", () => true);
   t.mock.method(globalVoiceSession, "requestSendAfterTranscription", () => {
     requested = true;
     session.updateSnapshot({ sendingPending: true });

@@ -117,24 +117,15 @@ export function findNativeSendButton(target: EventTarget | null): HTMLElement | 
       : (target as HTMLElement);
   if (!element || typeof element.closest !== "function") return null;
 
-  const button = element.closest("button");
-  if (!button || button.closest("#bb-voice-active-bar")) return null;
-  const inComposer =
-    button.closest("[data-promptbox-action-row]") !== null ||
-    button.closest("[data-promptbox]") !== null;
-  if (!inComposer) return null;
+  const button = element.closest<HTMLButtonElement>("button");
+  if (!button || button.disabled || button.closest("#bb-voice-active-bar")) return null;
+  if (button.hasAttribute("data-promptbox-send") && button.closest("[data-promptbox]")) return button;
+  if (!button.closest("[data-promptbox-action-row]")) return null;
 
-  const aria = (button.getAttribute("aria-label") || "").trim().toLowerCase();
-  const title = (button.getAttribute("title") || "").trim().toLowerCase();
-  const type = (button.getAttribute("type") || "").trim().toLowerCase();
-  const isSend =
-    type === "submit" ||
-    button.hasAttribute("data-promptbox-send") ||
-    aria.includes("отправ") ||
-    aria.includes("send") ||
-    title.includes("отправ") ||
-    title.includes("send");
-  return isSend ? button : null;
+  const labelledSend = /^(send|отправить)(?:$|\s*\()/iu;
+  return button.getAttribute("type") === "submit" ||
+    labelledSend.test(button.getAttribute("aria-label")?.trim() ?? "") ||
+    labelledSend.test(button.getAttribute("title")?.trim() ?? "") ? button : null;
 }
 
 // Сервер принимает заголовок до 500 символов; контекст треда обрезает его до 400.
@@ -285,6 +276,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
   let lastTriggerTime = 0;
   let lastPointerDownAt = 0;
+  let nativeSendPress: { button: HTMLElement; at: number } | null = null;
   // A pointer click always follows its pointerdown, which already acted if it hit our button.
   // If it started elsewhere, the click is a leftover from a tap on whatever was there before:
   // on touch, bb sends on pointerup and swaps Send for the mic, and starting a recording puts
@@ -338,15 +330,24 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
   // Единый перехватчик событий клика/нажатия на микрофон (и на штатную кнопку отправки во время распознавания)
   const handleMicTrigger = (event: Event) => {
     const now = Date.now();
-    if (event.type === "pointerdown") lastPointerDownAt = now;
+    if (event.type === "pointerdown") {
+      lastPointerDownAt = now;
+      nativeSendPress = null;
+    }
 
     const sendButton = findNativeSendButton(event.target);
-    if (sendButton && globalVoiceSession.getSnapshot().state === "transcribing") {
+    if (sendButton) {
+      const mouse = event as MouseEvent;
+      if (mouse.button !== 0 || mouse.altKey || mouse.ctrlKey || mouse.metaKey || mouse.shiftKey) return;
+      const isContinuation = event.type === "click" && mouse.detail > 0 &&
+        nativeSendPress?.button === sendButton && now - nativeSendPress.at < 1500;
+      const composer = manualImprovement.getComposerForElement(sendButton);
+      if (!isContinuation && (!composer || composer.key !== globalVoiceSession.getComposerKey() ||
+        !globalVoiceSession.requestSendAfterTranscription())) return;
+      nativeSendPress = event.type === "pointerdown" ? { button: sendButton, at: now } : null;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      if (isLeftoverClick(event, now)) return;
-      globalVoiceSession.requestSendAfterTranscription();
       return;
     }
 
@@ -846,8 +847,9 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
       cancelBtn.setAttribute("aria-label", words().voice.cancelRecording);
     }
 
-    const transcribingLabel = snapshot.sendingPending ? words().voice.transcribingAndSending : words().voice.transcribing;
-    const isSendQueued = snapshot.sendingPending === true;
+    const canQueueSend = isTranscribing && globalVoiceSession.canQueueSend();
+    const isSendQueued = canQueueSend && snapshot.sendingPending === true;
+    const transcribingLabel = isSendQueued ? words().voice.transcribingAndSending : words().voice.transcribing;
 
     // Во время распознавания прячем волну и показываем спиннер рядом со статусом,
     // чтобы справа была полноценная кнопка отправки (особенно важно на мобильных).
@@ -875,8 +877,12 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
 
     // Обновляем состояние кнопки подтверждения / отправки после распознавания
     if (confirmBtnElement) {
+      confirmBtnElement.style.display = isTranscribing && !canQueueSend ? "none" : "flex";
       if (isTranscribing) {
-        if (isSendQueued) {
+        if (!canQueueSend) {
+          confirmBtnElement.disabled = true;
+          confirmBtnElement.removeAttribute("data-voice-send-btn");
+        } else if (isSendQueued) {
           confirmBtnElement.disabled = true;
           confirmBtnElement.style.background = "#10b981";
           confirmBtnElement.style.color = "#ffffff";

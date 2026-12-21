@@ -68,7 +68,11 @@ export async function deliverToComposer(
   while (current() && options.canAutoSend?.() !== false && currentComposerRoute() === route && draftSignature(composer.draft) === expectedSignature) {
     if (!manualImprovement.getComposers().includes(composer)) return true;
     if (!composer.isSubmitting && !composer.isSubmittingBlocked) {
-      await composer.submit();
+      try {
+        await composer.submit();
+      } catch {
+        // BB reports submission errors and restores its draft. The transcript was already inserted.
+      }
       return true;
     }
     if (Date.now() >= deadline) return true;

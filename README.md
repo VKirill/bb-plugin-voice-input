@@ -25,7 +25,8 @@ Local engines need Python 3 and `ffmpeg` on the recognition machine. Cloud engin
 - **Pick the machine** — recognition runs on any connected BB machine. With a key from Env Catalog, cloud dictation runs on the BB server even when that machine is offline.
 - **Term vocabulary** — garbled names are repaired by matching consonant skeletons, so "Mail X" becomes MLX.
 - **Optional AI pass** — strict term repair or contextual editing, automatic or on demand with **Improve / Undo** (`Mod+Shift+U`).
-- **Safe dictation** — text goes to the composer where recording started; opt-in stop on silence and auto-send skip a draft that changed.
+- **Safe dictation** — text goes to the composer where recording started. Tap Send on the recording bar to queue an unchanged draft, or enable automatic sending.
+- **Failed recording recovery** — retry or download a failed recording from its original composer without recording it again.
 - **Eight interface languages** — English, Russian, Portuguese, Spanish, German, French, Chinese and Japanese.
 
 ## Example
@@ -66,6 +67,8 @@ bb voice-input history 5               # last five transcripts
 Thanks to [@masalles](https://github.com/masalles) for the missing-key and recording-interface translations in [PR #1](https://github.com/VKirill/bb-plugin-voice-input/pull/1) and [PR #2](https://github.com/VKirill/bb-plugin-voice-input/pull/2).
 
 Thanks to [@aryadovoy](https://github.com/aryadovoy) for recording-session isolation in [#4](https://github.com/VKirill/bb-plugin-voice-input/pull/4) and contextual/manual editing in [#5](https://github.com/VKirill/bb-plugin-voice-input/pull/5), and to [@pierosavi](https://github.com/pierosavi) for the dictation, touch/hotkey and daemon improvements in [#3](https://github.com/VKirill/bb-plugin-voice-input/pull/3). The latter two proposals were integrated selectively with additional safety checks.
+
+Thanks to [@architawr](https://github.com/architawr) for failed recording recovery and the mobile Send control in [PR #18](https://github.com/VKirill/bb-plugin-voice-input/pull/18).
 
 ## Credits and License
 

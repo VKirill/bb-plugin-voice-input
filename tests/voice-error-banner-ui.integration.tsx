@@ -16,13 +16,15 @@ Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, wri
 const React = await import("react");
 const { act, fireEvent, cleanup } = await import("@testing-library/react");
 const { renderSlot } = await import("@get-bb/plugin-sdk/testing/app");
-const { VoiceErrorBanner } = await import("../src/frontend/voice-error-banner.tsx");
+const { VoiceErrorBanner } = await import("../src/modules/dictation/ui/voice-error-banner.tsx");
+const { publishDictationSettings, resetDictationSettings } = await import("../src/frontend/dictation-settings.ts");
 const { globalVoiceSession } = await import("../src/frontend/global-voice-session.ts");
 
 test("VoiceErrorBanner shows failed recording details and wires Retry, Download, and Dismiss", async (t) => {
   const session = globalVoiceSession as unknown as { updateSnapshot(patch: object): void };
   t.after(() => {
     cleanup();
+    resetDictationSettings();
     session.updateSnapshot({ state: "idle", target: null, sendingPending: false, failedJobs: [] });
   });
 
@@ -56,8 +58,7 @@ test("VoiceErrorBanner shows failed recording details and wires Retry, Download,
           id: 42,
           scopeKey: "thread:thr_err_ui",
           composerKey: null,
-          target: { kind: "thread", threadId: "thr_err_ui" },
-          error: "Groq: HTTP 429 Too Many Requests",
+          reason: "failed",
           durationMs: 18_000,
           sizeBytes: 145_408,
           filename: "recording.webm",
@@ -71,9 +72,12 @@ test("VoiceErrorBanner shows failed recording details and wires Retry, Download,
 
   const alert = slot.getByRole("alert");
   assert.match(alert.textContent ?? "", /Could not transcribe recording/);
-  assert.match(alert.textContent ?? "", /Groq: HTTP 429 Too Many Requests/);
   assert.match(alert.textContent ?? "", /0:18 · 142 KB/);
-  assert.match(alert.textContent ?? "", /Will send after retry/);
+  assert.match(alert.textContent ?? "", /Send requested/);
+
+  await act(async () => publishDictationSettings({ showDictationErrors: false }));
+  assert.equal(slot.queryByRole("alert"), null);
+  assert.ok(slot.getByRole("group", { name: "Recording available" }));
 
   await act(async () => {
     fireEvent.click(slot.getByRole("button", { name: "Download" }));

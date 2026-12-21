@@ -26,6 +26,12 @@ The text is inserted into the draft of **the composer where recording started**,
 
 If the draft or the selection changed during recognition, the plugin does not insert the text into a different composer and shows a warning instead.
 
+## Recover a Failed Recording
+
+The original composer offers **Retry**, **Download**, and **Dismiss** when recognition fails. A canceled retry keeps the original recording available. If recognition succeeds but sending fails, the text stays in the draft; use the usual Send button.
+
+The browser keeps up to five failed clips and 24 MiB in total, until you reload or close the page. If a clip exceeds the remaining budget, the plugin warns you and keeps the earlier clips. Download anything you want to keep.
+
 ## Stop on Silence
 
 The `silenceStopSeconds` setting (default `0` — off) stops recording after a pause of the given length. The interface offers 1, 1.5, 2, 2.5, 3 and 5 seconds.
@@ -41,7 +47,7 @@ The `autoSend` setting (off by default) sends the message right after the text i
 - attachments are still uploading in the composer;
 - AI editing is enabled in `intent` mode or with the `manual` trigger.
 
-An explicit send — `Enter` during recognition or `Enter` while holding Space (see below) — works even with `intent` mode or the `manual` trigger, but the draft, route and selection checks above still apply.
+Tap **Send** on the recording bar during recognition, on mobile or desktop. `Enter` during recognition or while holding Space also works when the corresponding setting is enabled. Explicit Send works with `intent` mode or the `manual` trigger, but still checks the original draft, route, and selection, including after a retry.
 
 ## Keys During Dictation
 
