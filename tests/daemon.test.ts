@@ -23,7 +23,9 @@ registerHooks({
 const { ensureDaemon } = await import("../src/daemon.ts");
 const { hostPaths } = await import("../src/paths.ts");
 
-test("a busy daemon that accepts but answers ping late keeps its socket", async () => {
+const unixSocketSkip = process.platform === "win32" ? "Requires a filesystem Unix socket" : false;
+
+test("a busy daemon that accepts but answers ping late keeps its socket", { skip: unixSocketSkip }, async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "vi-"));
   const paths = hostPaths(dataDir);
   const held: Socket[] = [];
@@ -53,7 +55,7 @@ test("a dead daemon socket is still replaced", async () => {
   }
 });
 
-test("a stopped daemon does not delete the socket of the daemon that replaced it", async () => {
+test("a stopped daemon does not delete the socket of the daemon that replaced it", { skip: unixSocketSkip }, async () => {
   const { spawn } = await import("node:child_process");
   const { copyFile } = await import("node:fs/promises");
   const { connect } = await import("node:net");
@@ -94,7 +96,7 @@ test("a stopped daemon does not delete the socket of the daemon that replaced it
   }
 });
 
-test("shutdown does not unlink a replacement bound before its reply arrives", async () => {
+test("shutdown does not unlink a replacement bound before its reply arrives", { skip: unixSocketSkip }, async () => {
   const { stopDaemon } = await import("../src/daemon.ts");
   const dataDir = await mkdtemp(join(tmpdir(), "vi-"));
   const paths = hostPaths(dataDir);
