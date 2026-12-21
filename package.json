@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-voice-input",
-  "version": "0.2.24",
+  "version": "0.3.0",
   "type": "module",
   "engines": {
     "bb": ">=0.48.1",
@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Voice Input",
-    "description": "Speech recognition on the machine that runs the BB server: Whisper or GigaAM locally, Groq, OpenAI or Google in the cloud, with a term vocabulary and text cleanup.",
+    "description": "Dictate in BB with local Whisper or GigaAM, or cloud Groq, OpenAI or Google. Retry or download failed recordings and queue Send during recognition.",
     "branding": {
       "icon": "Mic"
     },
@@ -45,7 +45,7 @@
     "tsx": "^4.23.15",
     "typescript": "^5.7.0"
   },
-  "description": "Speech recognition on the machine that runs the BB server: Whisper or GigaAM locally, Groq, OpenAI or Google in the cloud, with a term vocabulary and text cleanup.",
+  "description": "Dictate in BB with local Whisper or GigaAM, or cloud Groq, OpenAI or Google. Retry or download failed recordings and queue Send during recognition.",
   "repository": {
     "type": "git",
     "url": "https://github.com/VKirill/bb-plugin-voice-input.git"
