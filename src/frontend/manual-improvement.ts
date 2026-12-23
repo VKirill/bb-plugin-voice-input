@@ -97,34 +97,70 @@ export class ManualImprovement {
     return null;
   }
 
-  insertDictation(scope: string, text: string, rawText: string, offsetHint?: number | null): boolean | "blocked" {
+  getRootForComposer(composerKey: string): HTMLElement | null {
+    for (const [root, owner] of this.roots) {
+      if (owner === composerKey && root.isConnected !== false) return root;
+    }
+    for (const [root, owner] of this.roots) {
+      if (owner === composerKey) return root;
+    }
+    return null;
+  }
+
+  getComposerForScope(scope: string): PluginComposerApi | null {
     let candidates = [...this.composers.values()].filter((item) => improvementScope(item.scope) === scope);
     if (!candidates.length && scope === "new-thread:") {
       candidates = [...this.composers.values()].filter((item) => item.scope.kind === "new-thread");
     }
-    if (candidates.length !== 1) return false;
-    const composer = candidates[0]!;
+    return candidates.length === 1 ? candidates[0]! : null;
+  }
+
+  insertDictation(
+    scope: string,
+    text: string,
+    rawText: string,
+    offsetHint?: number | null,
+    options?: { endOffset?: number | null; explicit?: boolean },
+  ): boolean | "blocked" {
+    const composer = this.getComposerForScope(scope);
+    if (!composer) return false;
     const before = composer.draft.text;
-    const planned = insertIntoDraftText(before, text, offsetHint ?? before.length);
+    const fromHint = offsetHint ?? before.length;
+    const toHint = options?.endOffset ?? fromHint;
+    const planned = insertIntoDraftText(before, text, fromHint, toHint, { explicit: options?.explicit });
     if (!planned.piece) return true;
-    if (composer.draft.mentions.some((item) => item.from < planned.offset && item.to > planned.offset)) return "blocked";
+    const splitsMention = composer.draft.mentions.some(
+      (item) => (item.from < planned.offset && item.to > planned.offset)
+        || (item.from < planned.endOffset && item.to > planned.endOffset),
+    );
+    if (splitsMention) return "blocked";
     // insert() may publish its new draft on the next render. Do not inspect an
     // old snapshot and accidentally keep (or lose) the previous dictation.
     this.clear(composer.key);
     this.insertions.set(composer.key, { before, piece: planned.piece, text: text.trim(), rawText, offset: planned.offset });
     try {
-      if (planned.offset === before.length) composer.insert(planned.piece, { at: "end" });
-      else composer.replace((current) => {
-        if (current.text !== before) return current;
-        const offset = planned.offset;
-        // Do not split a mention pill at an arbitrary saved caret position.
-        if (current.mentions.some((item) => item.from < offset && item.to > offset)) return current;
-        return {
-          text: planned.text,
-          mentions: current.mentions.map((item) => item.from >= offset
-            ? { ...item, from: item.from + planned.piece.length, to: item.to + planned.piece.length } : item),
-        };
-      });
+      if (planned.offset === before.length && planned.endOffset === before.length && !planned.piece.startsWith("\n")) {
+        composer.insert(planned.piece, { at: "end" });
+      } else {
+        const delta = planned.piece.length - (planned.endOffset - planned.offset);
+        composer.replace((current) => {
+          if (current.text !== before) return current;
+          const offset = planned.offset;
+          const endOffset = planned.endOffset;
+          // Do not split a mention pill at an arbitrary saved caret position.
+          if (current.mentions.some((item) => (item.from < offset && item.to > offset) || (item.from < endOffset && item.to > endOffset))) {
+            return current;
+          }
+          return {
+            text: planned.text,
+            mentions: current.mentions.flatMap((item) => {
+              if (item.to <= offset) return [item];
+              if (item.from >= endOffset) return [{ ...item, from: item.from + delta, to: item.to + delta }];
+              return [];
+            }),
+          };
+        });
+      }
     } catch (error) {
       this.insertions.delete(composer.key);
       throw error;

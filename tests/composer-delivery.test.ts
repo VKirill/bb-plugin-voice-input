@@ -130,3 +130,48 @@ test("adding an attachment while recognition is pending prevents auto-send", asy
   assert.equal(h.composer.draft.attachments.length, 1);
   assert.deepEqual(h.state.sent, []);
 });
+
+test("deliverToComposer places dictation below a quote when no explicit caret was inside the quote", async (t) => {
+  const h = setup(t);
+  h.edit("> Записывает только после вашего «да».");
+  const destination = captureComposerDestination({ kind: "thread", threadId: "A" })!;
+  assert.equal(
+    await deliverToComposer(destination, "Ответ ниже", "Ответ ниже", { ...options, autoSend: false, track: true }),
+    true,
+  );
+  assert.equal(h.composer.draft.text, "> Записывает только после вашего «да».\n\nОтвет ниже");
+  const tracked = manualImprovement.get(h.composer.key);
+  assert.equal(tracked?.from, "> Записывает только после вашего «да».\n\n".length);
+  assert.equal(tracked?.to, h.composer.draft.text.length);
+});
+
+test("deliverToComposer inserts at explicit caret in the middle of text and shifts trailing mentions", async (t) => {
+  const h = setup(t);
+  const mention = {
+    from: 13,
+    to: 20,
+    label: "app.tsx",
+    kind: "path",
+    path: "app.tsx",
+    source: "workspace",
+    entryKind: "file",
+  } as const;
+  h.composer.replace({ text: "Начало конец app.tsx", mentions: [mention], attachments: [] });
+  const destination = captureComposerDestination({ kind: "thread", threadId: "A" })!;
+  assert.equal(
+    await deliverToComposer(destination, "середина", "середина", {
+      ...options,
+      offset: 6,
+      endOffset: 6,
+      explicitOffset: true,
+      autoSend: false,
+      track: true,
+    }),
+    true,
+  );
+  assert.equal(h.composer.draft.text, "Начало середина конец app.tsx");
+  assert.equal(h.composer.draft.mentions[0]?.from, 13 + " середина".length);
+  assert.equal(h.composer.draft.mentions[0]?.to, 20 + " середина".length);
+  const tracked = manualImprovement.get(h.composer.key);
+  assert.equal(h.composer.draft.text.slice(tracked!.from, tracked!.to), "середина");
+});

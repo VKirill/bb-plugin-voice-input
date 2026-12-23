@@ -11,6 +11,7 @@ import {
   insertIntoDraftText,
   insertTranscriptAtCaret,
   resolveComposerInsertOffset,
+  resolveComposerSelection,
 } from "./composer-insert.ts";
 import { frontendLanguage, words } from "./words.ts";
 import { manualImprovement } from "./manual-improvement.ts";
@@ -19,6 +20,7 @@ import {
   captureDestinationFromComposer,
   currentComposerRoute,
   deliverToComposer,
+  findEditorForComposerKey,
   type ComposerDestination,
 } from "./composer-delivery.ts";
 import { createSilenceState, readDictationBehavior, silenceStep, type DictationBehavior, type SilenceState } from "./dictation-behavior.ts";
@@ -798,15 +800,33 @@ export class GlobalVoiceSession {
     if (!target || !isCurrent()) return false;
 
     if (destination) {
-      const offset = currentComposerRoute() === destination.route
-        ? resolveComposerInsertOffset(destination.composer.draft.text.length) : null;
+      const onRoute = currentComposerRoute() === destination.route;
+      const editor = onRoute ? findEditorForComposerKey(destination.key) : null;
+      const draftUnchanged = JSON.stringify([
+        destination.composer.draft.text,
+        destination.composer.draft.mentions,
+        destination.composer.draft.attachments,
+      ]) === destination.draft;
+      const resolved = resolveComposerSelection(destination.composer.draft.text, {
+        editor,
+        fallback: draftUnchanged ? destination.initialCaret ?? null : null,
+      });
       const delivered = await deliverToComposer(destination, text, rawText,
-        { offset, autoSend, track: manualEditingEnabled(), isCurrent, canAutoSend: () => {
-          if (forceSend) return true;
-          const settings = getDictationSettings();
-          return settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled &&
-            (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
-        } });
+        {
+          offset: resolved.from,
+          endOffset: resolved.to,
+          explicitOffset: resolved.explicit,
+          editor,
+          autoSend,
+          track: manualEditingEnabled(),
+          isCurrent,
+          canAutoSend: () => {
+            if (forceSend) return true;
+            const settings = getDictationSettings();
+            return settings.ready && this.behavior.autoSend && !(settings.aiPassEnabled &&
+              (settings.aiPassTrigger === "manual" || settings.aiPassMode === "intent"));
+          },
+        });
       if (isCurrent()) {
         if (delivered) this.notifyConfirmation(words().voice.pasted);
         else this.notifyError(words().voice.destinationChanged);
@@ -822,9 +842,20 @@ export class GlobalVoiceSession {
       const scope = target.kind === "thread" ? `thread:${target.threadId}` : `new-thread:${target.projectId ?? ""}`;
       const onTarget = target.kind === "thread" && target.threadId
         ? window.location.pathname.includes(target.threadId) : !window.location.pathname.includes("/threads/");
-      const targetEditor = onTarget ? findComposerEditor() : null;
-      const offset = targetEditor ? resolveComposerInsertOffset(getComposerPlainText(targetEditor).length) : null;
-      const insertion = manualImprovement.insertDictation(scope, text, rawText, offset);
+      const composer = manualImprovement.getComposerForScope(scope);
+      const targetEditor = onTarget
+        ? (composer ? findEditorForComposerKey(composer.key) : findComposerEditor())
+        : null;
+      const resolved = composer
+        ? resolveComposerSelection(composer.draft.text, { editor: targetEditor })
+        : null;
+      const insertion = manualImprovement.insertDictation(
+        scope,
+        text,
+        rawText,
+        resolved?.from ?? null,
+        resolved ? { endOffset: resolved.to, explicit: resolved.explicit } : undefined,
+      );
       if (insertion === "blocked") {
         this.notifyError(words().improvement.mentions);
         return false;

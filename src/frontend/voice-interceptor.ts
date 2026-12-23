@@ -156,7 +156,7 @@ export function resolveCurrentVoiceTarget(root?: HTMLElement | null): VoiceTarge
     const editor = scopeRoot?.querySelector<HTMLElement>(COMPOSER_EDITOR_SELECTOR);
     if (composer) {
       const full = composer.draft.text;
-      const caret = editor ? getComposerCaretOffset(editor) : null;
+      const caret = editor ? getComposerCaretOffset(editor, full) : null;
       const before = caret !== null ? full.slice(0, caret) : full;
       if (before.trim()) promptContext = before.slice(-800);
     } else if (editor?.textContent) {
@@ -232,8 +232,8 @@ export function toggleVoiceRecording(root?: HTMLElement | null) {
 
 /** Старт по горячей клавише: пишем в композер, где стоит фокус (если он привязан). */
 export function startRecordingFromFocus(): Promise<boolean> {
-  rememberComposerCaretFromDocument();
   const focused = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  rememberComposerCaretFromDocument(focused?.closest?.<HTMLElement>("[data-app-composer], [data-promptbox]") ?? null);
   const composer = manualImprovement.getComposerForElement(focused);
   const target = resolveCurrentVoiceTarget();
   return globalVoiceSession.startRecording(target, composer ?? undefined);
@@ -363,7 +363,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     if (now - lastTriggerTime < 350) return;
     lastTriggerTime = now;
 
-    rememberComposerCaretFromDocument();
+    rememberComposerCaretFromDocument(micButton.closest<HTMLElement>("[data-app-composer], [data-promptbox]"));
     toggleVoiceRecording(micButton);
   };
 
@@ -374,7 +374,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        rememberComposerCaretFromDocument();
+        rememberComposerCaretFromDocument(micButton.closest<HTMLElement>("[data-app-composer], [data-promptbox]"));
         toggleVoiceRecording(micButton);
         return;
       }
@@ -413,7 +413,7 @@ export function mountVoiceInputInterceptor({ signal }: { signal?: AbortSignal } 
     },
     getSessionState: () => globalVoiceSession.getSnapshot().state,
     startRecording: async (root) => {
-      rememberComposerCaretFromDocument();
+      rememberComposerCaretFromDocument(root);
       const composer = manualImprovement.getComposerForElement(root);
       const target = resolveCurrentVoiceTarget(root);
       return await globalVoiceSession.startRecording(target, composer ?? undefined);

@@ -1,5 +1,11 @@
 import type { PluginComposerApi, ComposerDraftSnapshot } from "@get-bb/plugin-sdk/app";
-import { insertIntoDraftText } from "./composer-insert.ts";
+import {
+  findComposerEditor,
+  insertIntoDraftText,
+  resolveComposerSelection,
+  restoreComposerCaretInEditor,
+  type ComposerCaretRange,
+} from "./composer-insert.ts";
 import { manualImprovement, improvementScope } from "./manual-improvement.ts";
 
 export type ComposerDestination = {
@@ -8,18 +14,33 @@ export type ComposerDestination = {
   selection: string;
   draft: string;
   route: string;
+  /** Позиция курсора на момент старта записи — используется, если редактор ушёл с экрана. */
+  initialCaret?: ComposerCaretRange | null;
 };
 
 export const currentComposerRoute = () => window.location.pathname + (window.location.search ?? "") + (window.location.hash ?? "");
 const draftSignature = (draft: ComposerDraftSnapshot) => JSON.stringify([draft.text, draft.mentions, draft.attachments]);
 
+export function findEditorForComposerKey(composerKey: string): HTMLElement | null {
+  const root = manualImprovement.getRootForComposer(composerKey);
+  if (root) return findComposerEditor(root);
+  if (manualImprovement.getComposers().length > 1) return null;
+  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    if (document.querySelectorAll("[data-promptbox]").length > 1) return null;
+  }
+  return findComposerEditor();
+}
+
 export function captureDestinationFromComposer(composer: PluginComposerApi): ComposerDestination {
+  const editor = findEditorForComposerKey(composer.key);
+  const resolved = editor ? resolveComposerSelection(composer.draft.text, { editor }) : null;
   return {
     composer,
     key: composer.key,
     selection: JSON.stringify(composer.selection),
     draft: draftSignature(composer.draft),
     route: currentComposerRoute(),
+    initialCaret: resolved?.explicit ? { from: resolved.from, to: resolved.to } : null,
   };
 }
 
@@ -36,18 +57,39 @@ export async function deliverToComposer(
   destination: ComposerDestination,
   text: string,
   rawText: string,
-  options: { offset?: number | null; track: boolean; autoSend: boolean; isCurrent: () => boolean; canAutoSend?: () => boolean; timeoutMs?: number },
+  options: {
+    offset?: number | null;
+    endOffset?: number | null;
+    explicitOffset?: boolean;
+    editor?: HTMLElement | null;
+    track: boolean;
+    autoSend: boolean;
+    isCurrent: () => boolean;
+    canAutoSend?: () => boolean;
+    timeoutMs?: number;
+  },
 ): Promise<boolean> {
   const { composer, key, selection, route } = destination;
   const current = () => options.isCurrent() && composer.key === key && JSON.stringify(composer.selection) === selection;
   if (!current()) return false;
   const before = composer.draft;
-  const planned = insertIntoDraftText(before.text, text, options.offset ?? before.text.length);
-  if (!planned.piece || before.mentions.some((item) => item.from < planned.offset && item.to > planned.offset)) return false;
+  const fromOffset = options.offset ?? before.text.length;
+  const toOffset = options.endOffset ?? fromOffset;
+  const explicit = options.explicitOffset ?? (options.offset !== undefined && options.offset !== null);
+  const planned = insertIntoDraftText(before.text, text, fromOffset, toOffset, { explicit });
+  const splitsMention = before.mentions.some(
+    (item) => (item.from < planned.offset && item.to > planned.offset)
+      || (item.from < planned.endOffset && item.to > planned.endOffset),
+  );
+  if (!planned.piece || splitsMention) return false;
+  const delta = planned.piece.length - (planned.endOffset - planned.offset);
   const expected = {
     text: planned.text,
-    mentions: before.mentions.map((item) => item.from >= planned.offset
-      ? { ...item, from: item.from + planned.piece.length, to: item.to + planned.piece.length } : item),
+    mentions: before.mentions.flatMap((item) => {
+      if (item.to <= planned.offset) return [item];
+      if (item.from >= planned.endOffset) return [{ ...item, from: item.from + delta, to: item.to + delta }];
+      return [];
+    }),
     attachments: before.attachments,
   };
   const initialSignature = draftSignature(before);
@@ -59,12 +101,24 @@ export async function deliverToComposer(
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   if (!current() || draftSignature(composer.draft) !== expectedSignature) return false;
+  const shouldAutoSend = options.autoSend && initialSignature === destination.draft;
+  if (!shouldAutoSend) {
+    const editor = options.editor ?? (currentComposerRoute() === route ? findEditorForComposerKey(key) : null);
+    if (editor) {
+      restoreComposerCaretInEditor(editor, expected.text, planned.caretAfter);
+    }
+  }
   if (options.track) {
-    const from = planned.offset + (planned.piece.startsWith(" ") ? 1 : 0);
-    manualImprovement.remember(improvementScope(composer.scope), planned.text, from, from + text.trim().length, rawText);
+    manualImprovement.remember(
+      improvementScope(composer.scope),
+      planned.text,
+      planned.contentFrom,
+      planned.contentFrom + text.trim().length,
+      rawText,
+    );
     manualImprovement.adopt(composer);
   }
-  if (!options.autoSend || initialSignature !== destination.draft) return true;
+  if (!shouldAutoSend) return true;
   while (current() && options.canAutoSend?.() !== false && currentComposerRoute() === route && draftSignature(composer.draft) === expectedSignature) {
     if (!manualImprovement.getComposers().includes(composer)) return true;
     if (!composer.isSubmitting && !composer.isSubmittingBlocked) {
