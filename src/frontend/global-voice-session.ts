@@ -166,6 +166,7 @@ export class GlobalVoiceSession {
   private autoStopSuppressed: () => boolean = () => false;
   private finalAbort: AbortController | null = null;
   private composerDestination: ComposerDestination | null = null;
+  private sourceRoot: HTMLElement | null = null;
   private forceSendPending = false;
   private readonly recovery = new RecordingRecovery();
   private allowQueuedSend = true;
@@ -288,7 +289,11 @@ export class GlobalVoiceSession {
     }
   }
 
-  public async startRecording(target: VoiceTarget, composer?: PluginComposerApi): Promise<boolean> {
+  public async startRecording(
+    target: VoiceTarget,
+    composer?: PluginComposerApi,
+    sourceRoot?: HTMLElement | null,
+  ): Promise<boolean> {
     if (this.snapshot.state === "recording" || this.snapshot.state === "transcribing") {
       return false;
     }
@@ -297,9 +302,35 @@ export class GlobalVoiceSession {
     this.behavior = readDictationBehavior();
     this.forceSendPending = false;
     this.allowQueuedSend = true;
-    this.composerDestination = composer
-      ? captureDestinationFromComposer(composer)
-      : captureComposerDestination(target);
+    const normalizedRoot =
+      sourceRoot?.closest?.<HTMLElement>("[data-app-composer]") ??
+      sourceRoot?.closest?.<HTMLElement>("[data-promptbox]") ??
+      sourceRoot ??
+      null;
+    this.sourceRoot = normalizedRoot;
+    const resolvedComposer = composer ?? (normalizedRoot ? manualImprovement.getComposerForElement(normalizedRoot) : null);
+    if (resolvedComposer) {
+      this.composerDestination = captureDestinationFromComposer(resolvedComposer);
+    } else if (normalizedRoot) {
+      // Если запись запущена из конкретного DOM-поля ввода без привязки SDK,
+      // не перехватываем чужой привязанный композер из другого чата по URL.
+      const candidate = captureComposerDestination(target);
+      const candidateRoot = candidate ? manualImprovement.getRootForComposer(candidate.key) : null;
+      const multiplePromptBoxes =
+        typeof document !== "undefined" &&
+        typeof document.querySelectorAll === "function" &&
+        document.querySelectorAll("[data-promptbox]").length > 1;
+      const conflictsWithSource = Boolean(
+        (candidateRoot &&
+          candidateRoot !== normalizedRoot &&
+          !candidateRoot.contains(normalizedRoot) &&
+          !normalizedRoot.contains(candidateRoot)) ||
+        (!candidateRoot && multiplePromptBoxes),
+      );
+      this.composerDestination = conflictsWithSource ? null : candidate;
+    } else {
+      this.composerDestination = captureComposerDestination(target);
+    }
     if (this.composerDestination) manualImprovement.clear(this.composerDestination.key);
     this.recordedChunks = [];
     this.updateSnapshot({
@@ -432,6 +463,8 @@ export class GlobalVoiceSession {
       } else {
         errorMsg = err instanceof Error ? err.message : String(err);
       }
+      this.sourceRoot = null;
+      this.composerDestination = null;
       this.updateSnapshot({ state: "idle", error: errorMsg });
       this.notifyError(errorMsg);
       return false;
@@ -441,6 +474,11 @@ export class GlobalVoiceSession {
   /** Ключ SDK-композера, в который попадёт текст текущей сессии. */
   public getComposerKey(): string | null {
     return this.composerDestination?.key ?? null;
+  }
+
+  /** DOM-корень поля ввода, из которого запущена текущая сессия. */
+  public getSourceRoot(): HTMLElement | null {
+    return this.sourceRoot;
   }
 
   // Общий механизм «отправить после распознавания»: Enter во время распознавания
@@ -524,6 +562,7 @@ export class GlobalVoiceSession {
     const retry = {};
     this.activeRetry = retry;
     this.composerDestination = destination;
+    this.sourceRoot = manualImprovement.getRootForComposer(chosen.key);
     this.allowQueuedSend = sameDraft;
     this.forceSendPending = sendPending;
     this.updateSnapshot({
@@ -568,6 +607,7 @@ export class GlobalVoiceSession {
     passiveAutoSend: boolean,
     customTranscribeFn?: TranscribeFunction,
     retryId?: number,
+    sourceRoot?: HTMLElement | null,
   ): Promise<void> {
     let outcome: { text: string; rawText: string } | { reason: RecoveryReason };
     try {
@@ -628,6 +668,7 @@ export class GlobalVoiceSession {
     const finalForceSend = explicitForceSend || this.forceSendPending;
     this.forceSendPending = false;
     this.finalAbort = null;
+    this.sourceRoot = null;
     this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
 
     if ("reason" in outcome) {
@@ -650,6 +691,7 @@ export class GlobalVoiceSession {
       const delivered = await this.deliverTranscript(
         outcome.text, currentTarget, outcome.rawText, destination,
         finalForceSend || passiveAutoSend, () => transcriptionGeneration === this.recordingGeneration, finalForceSend,
+        sourceRoot ?? null,
       );
       if (delivered && retryId !== undefined) this.dismissFailedTranscription(retryId);
     } catch {
@@ -670,6 +712,7 @@ export class GlobalVoiceSession {
     const duration = this.getDurationMs();
     const generation = this.recordingGeneration;
     const destination = this.composerDestination;
+    const sourceRoot = this.sourceRoot;
     const settings = getDictationSettings();
     const passiveAutoSend =
       settings.ready &&
@@ -708,6 +751,8 @@ export class GlobalVoiceSession {
 
     if (duration < 500 || this.recordedChunks.length === 0) {
       this.forceSendPending = false;
+      this.sourceRoot = null;
+      this.composerDestination = null;
       this.updateSnapshot({ state: "idle", target: null, sendingPending: false });
       this.notifyError(words().voice.tooShort);
       return;
@@ -728,6 +773,8 @@ export class GlobalVoiceSession {
       sendPending,
       passiveAutoSend,
       customTranscribeFn,
+      undefined,
+      sourceRoot,
     );
   }
 
@@ -796,7 +843,7 @@ export class GlobalVoiceSession {
 
   private async deliverTranscript(text: string, target: VoiceTarget | null, rawText: string = text,
     destination: ComposerDestination | null = null, autoSend = false, isCurrent: () => boolean = () => true,
-    forceSend = false): Promise<boolean> {
+    forceSend = false, sourceRoot: HTMLElement | null = null): Promise<boolean> {
     if (!target || !isCurrent()) return false;
 
     if (destination) {
@@ -833,6 +880,34 @@ export class GlobalVoiceSession {
       }
       return delivered;
     }
+
+    // Если запись шла из непривязанного поля ввода (например, сайд-чата до привязки SDK),
+    // вставляем строго в его редактор и не трогаем чужой основной чат.
+    if (sourceRoot) {
+      const promptBoxCount =
+        typeof document !== "undefined" && typeof document.querySelectorAll === "function"
+          ? document.querySelectorAll("[data-promptbox]").length
+          : 1;
+      const multipleComposers = promptBoxCount > 1 || manualImprovement.getComposers().length > 0;
+      if (sourceRoot.isConnected !== false) {
+        const editor = findComposerEditor(sourceRoot);
+        if (editor) {
+          const liveText = getComposerPlainText(editor);
+          const resolved = resolveComposerSelection(liveText, { editor });
+          const inserted = insertTranscriptAtCaret(editor, text, resolved.from);
+          if (!multipleComposers) {
+            this.persistDraftText(target, inserted.text);
+          }
+          this.notifyConfirmation(words().voice.pasted);
+          return true;
+        }
+      }
+      if (multipleComposers) {
+        this.notifyError(words().voice.destinationChanged);
+        return false;
+      }
+    }
+
     if (target.kind === "new-thread" && target.originPath && currentComposerRoute() !== target.originPath) {
       this.notifyError(words().voice.destinationChanged);
       return false;
@@ -972,6 +1047,7 @@ export class GlobalVoiceSession {
     this.cleanupAudio();
     this.recordedChunks = [];
     this.composerDestination = null;
+    this.sourceRoot = null;
     // Once delivery starts, let the pending submit finish before another retry can insert.
     if (this.snapshot.state === "transcribing") this.activeRetry = null;
     this.updateSnapshot({ state: "idle", target: null, error: null, sendingPending: false, retrying: this.activeRetry !== null });

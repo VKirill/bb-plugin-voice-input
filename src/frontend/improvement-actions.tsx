@@ -62,7 +62,10 @@ export function ImprovementAction() {
   const { composer, entry, t, enabled } = useImprovement();
   const anchorRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const root = anchorRef.current?.closest<HTMLElement>("[data-app-composer]") ?? null;
+    const root =
+      anchorRef.current?.closest<HTMLElement>("[data-app-composer]") ??
+      anchorRef.current?.closest<HTMLElement>("[data-promptbox]") ??
+      null;
     return manualImprovement.bindRoot(composer.key, root);
   }, [composer.key, enabled]);
   if (!enabled) return <span ref={anchorRef} hidden aria-hidden="true" />;

@@ -895,9 +895,15 @@ export function insertTranscriptAtCaret(editor: HTMLElement, transcript: string,
   }
 
   setComposerCaretOffset(editor, planned.offset);
+  let applied = false;
   try {
-    document.execCommand("insertText", false, planned.piece);
+    applied = typeof document.execCommand === "function" && document.execCommand("insertText", false, planned.piece);
   } catch {}
+  if (!applied && isTextField(editor)) {
+    editor.value = planned.text;
+    editor.setSelectionRange(planned.caretAfter, planned.caretAfter);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 
   rememberEditorCaret(editor, { from: planned.caretAfter, to: planned.caretAfter }, planned.text);
   return { text: planned.text, piece: planned.piece };

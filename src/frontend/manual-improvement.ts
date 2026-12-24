@@ -87,10 +87,12 @@ export class ManualImprovement {
 
   getComposerForElement(element: { closest?: (selector: string) => unknown } | null): PluginComposerApi | null {
     if (element && typeof element.closest === "function") {
-      const root = element.closest("[data-app-composer]") as HTMLElement | null;
-      if (root) {
-        const key = this.roots.get(root);
-        if (key) return this.composers.get(key) ?? null;
+      for (const selector of ["[data-app-composer]", "[data-promptbox]"]) {
+        const root = element.closest(selector) as HTMLElement | null;
+        if (root) {
+          const key = this.roots.get(root);
+          if (key) return this.composers.get(key) ?? null;
+        }
       }
     }
     // Без привязанного корня композер не угадываем: иначе текст уйдёт в чужой чат.
