@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.2](https://github.com/VKirill/bb-plugin-voice-input/releases/tag/v0.3.2) — 2026-12-24
+
+- Mount the voice recording and transcription bar inside the exact chat or side-chat where recording started instead of always attaching to the first composer on the page.
+- Scope compact-mode detection, inline style cleanup, return-badge visibility, and `selectionchange` caret tracking to the active session's composer pane so a collapsed main chat no longer breaks an expanded side-chat or split pane.
+- Prevent an unbound side-chat or split composer from hijacking the main chat's composer by URL, delivering transcripts strictly to the originating editor.
+
 ## [0.3.1](https://github.com/VKirill/bb-plugin-voice-input/releases/tag/v0.3.1) — 2026-12-23
 
 - Insert dictation at the exact caret position in BB's ProseMirror composer across blockquotes, multi-paragraph drafts, hard line breaks, and mentions instead of offsetting backward into quoted text.
