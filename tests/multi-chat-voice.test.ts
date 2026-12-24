@@ -515,3 +515,122 @@ test("holding Space in focused side-chat editor mounts recording bar in side-cha
   assert.equal(left.getDraft(), "");
   assert.equal(right.getDraft(), "space side text");
 });
+
+test("when side-chat collapses on blur (actions unmount while banner stays mounted) and promptbox remounts, bar stays in side-chat and delivery succeeds", async (t) => {
+  const { win, doc, onCleanup } = setupMultiChatDom(t, TWO_PANES_HTML);
+  let now = 80_000;
+  t.mock.method(Date, "now", () => now);
+
+  const left = fakeComposer("composer-main", "thr_main");
+  const rightRoot = doc.getElementById("right-composer")!;
+  const leftRoot = doc.getElementById("left-composer")!;
+
+  // Simulate BB's two slots on the same composer: Banner (always mounted) + Action (unmounts when compact on blur).
+  let rightDraft = { text: "", mentions: [] as unknown[], attachments: [] as unknown[] };
+  let actionMounted = true;
+  const makeHandle = (isAction: boolean) => ({
+    key: "composer-side",
+    scope: { kind: "thread", threadId: "thr_side" },
+    selection: { provider: "codex" },
+    isSubmitting: false,
+    isSubmittingBlocked: false,
+    get draft() { return rightDraft; },
+    replace(fn: (d: typeof rightDraft) => typeof rightDraft) {
+      if (isAction && !actionMounted) throw new Error("This composer is no longer available.");
+      rightDraft = fn(rightDraft);
+    },
+    async submit() {},
+  }) as unknown as PluginComposerApi;
+
+  const bannerHandle = makeHandle(false);
+  const actionHandle = makeHandle(true);
+  const unregisterBanner = manualImprovement.register(bannerHandle);
+  const unbindBannerRoot = manualImprovement.bindRoot(bannerHandle.key, rightRoot);
+  const unregisterAction = manualImprovement.register(actionHandle);
+  const unbindActionRoot = manualImprovement.bindRoot(actionHandle.key, rightRoot);
+  onCleanup(() => {
+    unregisterBanner();
+    unbindBannerRoot();
+  });
+
+  manualImprovement.bindRoot(left.composer.key, leftRoot);
+
+  const dispose = mountVoiceInputInterceptor();
+  onCleanup(dispose);
+
+  // Start recording in expanded side-chat.
+  doc.getElementById("right-mic")!.dispatchEvent(new win.Event("pointerdown", { bubbles: true, cancelable: true }));
+  await flushMicrotasks();
+  assert.equal(doc.getElementById("bb-voice-active-bar")?.parentElement?.id, "right-actions");
+
+  // User switches to desktop -> BB collapses side-chat (data-promptbox-compact) and unmounts zl.Actions (ImprovementAction).
+  actionMounted = false;
+  unbindActionRoot();
+  unregisterAction();
+
+  // PromptBox inside right-composer collapses / remounts while right-composer shell stays mounted.
+  const oldPromptBox = doc.getElementById("right-promptbox")!;
+  const collapsedPromptBox = doc.createElement("div");
+  collapsedPromptBox.id = "right-promptbox-collapsed";
+  collapsedPromptBox.setAttribute("data-promptbox", "");
+  collapsedPromptBox.setAttribute("data-promptbox-compact", "");
+  collapsedPromptBox.innerHTML = `<div data-promptbox-main id="right-main-collapsed"><textarea id="right-editor-collapsed"></textarea><div data-promptbox-action-row id="right-actions-collapsed"></div></div>`;
+  oldPromptBox.replaceWith(collapsedPromptBox);
+
+  // Trigger sync (as visibilitychange / MutationObserver / interval does on switching back).
+  win.dispatchEvent(new win.Event("popstate"));
+
+  const bar = doc.getElementById("bb-voice-active-bar");
+  assert.ok(bar, "recording bar should remain mounted");
+  assert.equal(doc.getElementById("right-pane")!.contains(bar), true, "bar must stay in right side-chat, not jump to left pane");
+  assert.equal(doc.getElementById("left-pane")!.contains(bar), false);
+  assert.equal(doc.getElementById("bb-voice-badge")?.style.display, "none");
+
+  // User clicks confirm checkmark -> transcript must insert into side-chat via live banner handle, not fail with destinationChanged.
+  now += 1_000;
+  await globalVoiceSession.stopAndTranscribe(async () => ({
+    ok: true,
+    text: "recorded while on desktop",
+    error: null,
+  }));
+
+  assert.equal(left.getDraft(), "");
+  assert.equal(rightDraft.text, "recorded while on desktop");
+});
+
+test("thread metadata refresh on window focus still inserts into side-chat draft without auto-sending", async (t) => {
+  const { win, doc, onCleanup } = setupMultiChatDom(t, TWO_PANES_HTML);
+  let now = 90_000;
+  t.mock.method(Date, "now", () => now);
+
+  const left = fakeComposer("composer-main", "thr_main");
+  const right = fakeComposer("composer-side", "thr_side");
+  manualImprovement.bindRoot(left.composer.key, doc.getElementById("left-composer"));
+  manualImprovement.bindRoot(right.composer.key, doc.getElementById("right-composer"));
+
+  const dispose = mountVoiceInputInterceptor();
+  onCleanup(dispose);
+
+  doc.getElementById("right-mic")!.dispatchEvent(new win.Event("pointerdown", { bubbles: true, cancelable: true }));
+  await flushMicrotasks();
+
+  // Simulate TanStack Query window-focus refetch updating thread composer selection metadata.
+  Object.defineProperty(right.composer, "selection", {
+    value: { provider: "codex", supportsServiceTier: true },
+    configurable: true,
+  });
+
+  now += 1_000;
+  await globalVoiceSession.stopAndTranscribe({
+    forceSend: true,
+    transcribeFn: async () => ({
+      ok: true,
+      text: "must not be lost on metadata refresh",
+      error: null,
+    }),
+  });
+
+  assert.equal(left.getDraft(), "");
+  assert.equal(right.getDraft(), "must not be lost on metadata refresh");
+  assert.deepEqual(right.sent, []);
+});

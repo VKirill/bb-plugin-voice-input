@@ -42,8 +42,9 @@ export class ManualImprovement {
   private entries = new Map<string, Improvement>();
   private pending = new Map<string, Improvement>();
   private composers = new Map<string, PluginComposerApi>();
+  private composerHandles = new Map<string, PluginComposerApi[]>();
   private roots = new Map<HTMLElement, string>();
-  private mounts = new Map<string, number>();
+  private rootRefs = new Map<HTMLElement, Map<string, number>>();
   private insertions = new Map<string, PendingInsertion>();
   private replacements = new Map<string, PendingReplacement>();
   private listeners = new Set<() => void>();
@@ -54,6 +55,7 @@ export class ManualImprovement {
   };
   getVersion = () => this.version;
   get = (key: string) => this.entries.get(key);
+  getComposerByKey = (key: string) => this.composers.get(key) ?? null;
   getComposers = () => [...this.composers.values()];
   private changed() {
     this.version += 1;
@@ -62,16 +64,28 @@ export class ManualImprovement {
 
   register(composer: PluginComposerApi) {
     const key = composer.key;
+    const handles = this.composerHandles.get(key) ?? [];
+    handles.push(composer);
+    this.composerHandles.set(key, handles);
     this.composers.set(key, composer);
-    this.mounts.set(key, (this.mounts.get(key) ?? 0) + 1);
     return () => {
-      const count = (this.mounts.get(key) ?? 1) - 1;
-      if (count > 0) this.mounts.set(key, count);
-      else {
+      const list = this.composerHandles.get(key);
+      if (!list) return;
+      const idx = list.lastIndexOf(composer);
+      if (idx !== -1) list.splice(idx, 1);
+      if (list.length > 0) {
+        // При размонтировании одного слота (например, Actions в компактном режиме)
+        // оставляем живую ссылку из другого смонтированного слота (Banner).
+        this.composers.set(key, list[list.length - 1]!);
+      } else {
+        this.composerHandles.delete(key);
         this.composers.delete(key);
-        this.mounts.delete(key);
         for (const [root, owner] of this.roots) {
           if (owner === key) this.roots.delete(root);
+        }
+        for (const [root, counts] of this.rootRefs) {
+          counts.delete(key);
+          if (counts.size === 0) this.rootRefs.delete(root);
         }
       }
     };
@@ -79,9 +93,33 @@ export class ManualImprovement {
 
   bindRoot(composerKey: string, root: HTMLElement | null) {
     if (!root) return () => {};
+    let counts = this.rootRefs.get(root);
+    if (!counts) {
+      counts = new Map();
+      this.rootRefs.set(root, counts);
+    }
+    counts.set(composerKey, (counts.get(composerKey) ?? 0) + 1);
     this.roots.set(root, composerKey);
     return () => {
-      if (this.roots.get(root) === composerKey) this.roots.delete(root);
+      const currentCounts = this.rootRefs.get(root);
+      if (!currentCounts) {
+        if (this.roots.get(root) === composerKey) this.roots.delete(root);
+        return;
+      }
+      const next = (currentCounts.get(composerKey) ?? 1) - 1;
+      if (next > 0) {
+        currentCounts.set(composerKey, next);
+        return;
+      }
+      currentCounts.delete(composerKey);
+      if (currentCounts.size === 0) {
+        this.rootRefs.delete(root);
+        if (this.roots.get(root) === composerKey) this.roots.delete(root);
+      } else if (this.roots.get(root) === composerKey) {
+        const [fallbackKey] = currentCounts.keys();
+        if (fallbackKey) this.roots.set(root, fallbackKey);
+        else this.roots.delete(root);
+      }
     };
   }
 
@@ -365,8 +403,9 @@ export class ManualImprovement {
   dispose() {
     this.clearTracking();
     this.composers.clear();
+    this.composerHandles.clear();
     this.roots.clear();
-    this.mounts.clear();
+    this.rootRefs.clear();
   }
 
   clearTracking() {

@@ -486,7 +486,7 @@ export class GlobalVoiceSession {
   public canQueueSend(): boolean {
     const destination = this.composerDestination;
     return this.snapshot.state === "transcribing" && this.allowQueuedSend && !!destination &&
-      manualImprovement.getComposers().includes(destination.composer) &&
+      manualImprovement.getComposerByKey(destination.key) !== null &&
       currentComposerRoute() === destination.route;
   }
 
@@ -531,8 +531,8 @@ export class GlobalVoiceSession {
     }
     this.publishFailedJobs();
 
-    const visible = composer && manualImprovement.getComposers().includes(composer) &&
-      currentComposerRoute() === destination.route;
+    const visible = Boolean(destination && manualImprovement.getComposerByKey(destination.key) !== null &&
+      currentComposerRoute() === destination.route);
     if (!visible) {
       const chatName = target?.threadTitle || (target?.kind === "new-thread" ? words().voice.newChat : words().voice.chat);
       const message = recoveryMessage(reason);
@@ -847,14 +847,15 @@ export class GlobalVoiceSession {
     if (!target || !isCurrent()) return false;
 
     if (destination) {
+      const liveComposer = manualImprovement.getComposerByKey(destination.key) ?? destination.composer;
       const onRoute = currentComposerRoute() === destination.route;
       const editor = onRoute ? findEditorForComposerKey(destination.key) : null;
       const draftUnchanged = JSON.stringify([
-        destination.composer.draft.text,
-        destination.composer.draft.mentions,
-        destination.composer.draft.attachments,
+        liveComposer.draft.text,
+        liveComposer.draft.mentions,
+        liveComposer.draft.attachments,
       ]) === destination.draft;
-      const resolved = resolveComposerSelection(destination.composer.draft.text, {
+      const resolved = resolveComposerSelection(liveComposer.draft.text, {
         editor,
         fallback: draftUnchanged ? destination.initialCaret ?? null : null,
       });

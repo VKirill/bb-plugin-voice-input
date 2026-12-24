@@ -11,6 +11,7 @@ import { manualImprovement, improvementScope } from "./manual-improvement.ts";
 export type ComposerDestination = {
   composer: PluginComposerApi;
   key: string;
+  scopeKey?: string;
   selection: string;
   draft: string;
   route: string;
@@ -37,6 +38,7 @@ export function captureDestinationFromComposer(composer: PluginComposerApi): Com
   return {
     composer,
     key: composer.key,
+    scopeKey: improvementScope(composer.scope),
     selection: JSON.stringify(composer.selection),
     draft: draftSignature(composer.draft),
     route: currentComposerRoute(),
@@ -70,9 +72,27 @@ export async function deliverToComposer(
   },
 ): Promise<boolean> {
   const { composer, key, selection, route } = destination;
-  const current = () => options.isCurrent() && composer.key === key && JSON.stringify(composer.selection) === selection;
+  const resolveLiveComposer = (): PluginComposerApi => {
+    const byKey = manualImprovement.getComposerByKey(key);
+    if (byKey) return byKey;
+    if (destination.scopeKey && destination.scopeKey !== "unsupported") {
+      const byScope = manualImprovement.getComposerForScope(destination.scopeKey);
+      if (byScope && byScope.key === key) return byScope;
+    }
+    return composer;
+  };
+  const selectionUnchanged = () => JSON.stringify(resolveLiveComposer().selection) === selection;
+  // Для нового треда смена проекта в selection меняет сам адресат — блокируем вставку.
+  // Для существующего треда адресат жёстко зафиксирован ключом; обновление метаданных
+  // selection при возврате фокуса окна отменяет только автоотправку, но не теряет текст.
+  const current = () => {
+    const live = resolveLiveComposer();
+    if (!options.isCurrent() || live.key !== key) return false;
+    return live.scope.kind === "new-thread" ? selectionUnchanged() : true;
+  };
   if (!current()) return false;
-  const before = composer.draft;
+  const liveAtStart = resolveLiveComposer();
+  const before = liveAtStart.draft;
   const fromOffset = options.offset ?? before.text.length;
   const toOffset = options.endOffset ?? fromOffset;
   const explicit = options.explicitOffset ?? (options.offset !== undefined && options.offset !== null);
@@ -95,13 +115,14 @@ export async function deliverToComposer(
   const initialSignature = draftSignature(before);
   const expectedSignature = draftSignature(expected);
   manualImprovement.clear(key);
-  composer.replace((draft) => current() && draftSignature(draft) === initialSignature ? expected : draft);
+  liveAtStart.replace((draft) => current() && draftSignature(draft) === initialSignature ? expected : draft);
   const deadline = Date.now() + (options.timeoutMs ?? 1500);
-  while (current() && draftSignature(composer.draft) === initialSignature && Date.now() < deadline) {
+  while (current() && draftSignature(resolveLiveComposer().draft) === initialSignature && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  if (!current() || draftSignature(composer.draft) !== expectedSignature) return false;
-  const shouldAutoSend = options.autoSend && initialSignature === destination.draft;
+  const liveAfter = resolveLiveComposer();
+  if (!current() || draftSignature(liveAfter.draft) !== expectedSignature) return false;
+  const shouldAutoSend = options.autoSend && initialSignature === destination.draft && selectionUnchanged();
   if (!shouldAutoSend) {
     const editor = options.editor ?? (currentComposerRoute() === route ? findEditorForComposerKey(key) : null);
     if (editor) {
@@ -110,20 +131,21 @@ export async function deliverToComposer(
   }
   if (options.track) {
     manualImprovement.remember(
-      improvementScope(composer.scope),
+      improvementScope(liveAfter.scope),
       planned.text,
       planned.contentFrom,
       planned.contentFrom + text.trim().length,
       rawText,
     );
-    manualImprovement.adopt(composer);
+    manualImprovement.adopt(liveAfter);
   }
   if (!shouldAutoSend) return true;
-  while (current() && options.canAutoSend?.() !== false && currentComposerRoute() === route && draftSignature(composer.draft) === expectedSignature) {
-    if (!manualImprovement.getComposers().includes(composer)) return true;
-    if (!composer.isSubmitting && !composer.isSubmittingBlocked) {
+  while (current() && selectionUnchanged() && options.canAutoSend?.() !== false && currentComposerRoute() === route && draftSignature(resolveLiveComposer().draft) === expectedSignature) {
+    const liveSubmit = manualImprovement.getComposerByKey(key);
+    if (!liveSubmit) return true;
+    if (!liveSubmit.isSubmitting && !liveSubmit.isSubmittingBlocked) {
       try {
-        await composer.submit();
+        await liveSubmit.submit();
       } catch {
         // BB reports submission errors and restores its draft. The transcript was already inserted.
       }

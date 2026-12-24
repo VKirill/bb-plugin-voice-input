@@ -83,12 +83,22 @@ export function ImprovementAction() {
 
 export function ImprovementBanner() {
   const { composer, entry, t, enabled } = useImprovement();
-  if (!enabled || !entry) return null;
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const compact = composer.layout === "compact";
-  const visible = entry.status !== "idle" || entry.error || compact;
-  if (!visible) return null;
+  const visible = Boolean(enabled && entry && (entry.status !== "idle" || entry.error || compact));
+  // Баннер остаётся смонтированным и в свёрнутом (compact) режиме поля ввода, когда BB
+  // размонтирует слот Actions — держим привязку корня [data-app-composer] живой здесь.
+  useEffect(() => {
+    const root =
+      anchorRef.current?.closest<HTMLElement>("[data-app-composer]") ??
+      anchorRef.current?.closest<HTMLElement>("[data-promptbox]") ??
+      null;
+    return manualImprovement.bindRoot(composer.key, root);
+  }, [composer.key, visible]);
+  if (!visible || !entry) return <span ref={anchorRef} hidden aria-hidden="true" />;
   return (
     <div className="vi-improvement flex flex-col gap-2 p-2 text-sm" role="status" aria-live="polite">
+      <span ref={anchorRef} hidden aria-hidden="true" />
       {entry.status === "busy" && <span>{t.busy}</span>}
       {entry.error && <span className="text-destructive">{entry.error === "mentions" ? t.mentions : entry.error === "empty" ? t.empty : `${t.failed} ${entry.error}`}</span>}
       {entry.status === "preview" && <>

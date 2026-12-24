@@ -318,3 +318,26 @@ test("delayed native replacement confirms improvement and Undo only after the dr
   await act(async () => { publish(); });
   assert.equal(current.draft.text, "фаст апи");
 });
+
+test("ImprovementBanner keeps composer root bound in compact mode when ImprovementAction is unmounted", async (t) => {
+  t.after(() => { cleanup(); manualImprovement.dispose(); });
+  publishDictationSettings({ aiPassEnabled: false, aiPassTrigger: "automatic" });
+  function CompactComposerShell() {
+    current = useComposer();
+    return (
+      <div data-app-composer data-testid="compact-shell">
+        <ImprovementBanner />
+        <div data-promptbox data-promptbox-compact>
+          <button type="button" data-testid="compact-mic" data-promptbox-voice-trigger>mic</button>
+        </div>
+      </div>
+    );
+  }
+  const slot = renderSlot({ component: CompactComposerShell }, {}, {
+    pluginId: "voice-input", composer: { text: "", scope: { kind: "thread", threadId: "thr_compact_side" } },
+  });
+  const shell = slot.getByTestId("compact-shell");
+  const mic = slot.getByTestId("compact-mic");
+  assert.equal(manualImprovement.getRootForComposer(current.key), shell);
+  assert.equal(manualImprovement.getComposerForElement(mic), current);
+});
