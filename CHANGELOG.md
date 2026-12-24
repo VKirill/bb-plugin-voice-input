@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.3](https://github.com/VKirill/bb-plugin-voice-input/releases/tag/v0.3.3) — 2026-12-24
+
+- Keep the composer DOM root and live SDK handle bound via `ImprovementBanner` (with ref-counted root bindings and multi-slot handle fallback) when BB collapses a side-chat into compact mode on window blur and unmounts `ImprovementAction`.
+- Resolve the live mounted composer handle by key during transcription delivery and prevent window-focus metadata refreshes on an existing thread from discarding the transcript with a false destination-changed error (only skipping auto-send when selection metadata changed).
+
 ## [0.3.2](https://github.com/VKirill/bb-plugin-voice-input/releases/tag/v0.3.2) — 2026-12-24
 
 - Mount the voice recording and transcription bar inside the exact chat or side-chat where recording started instead of always attaching to the first composer on the page.
